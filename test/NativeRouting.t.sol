@@ -557,7 +557,8 @@ contract NativeRoutingTest is DomainTestBase {
         // Even the same sender address on L1 cannot claim source domain A.
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(B, address(receiver), hex"");
-        MessageLib.Message memory forged = MessageLib.Message(uint64(L1), alice, address(receiver), hex"", 0);
+        MessageLib.Message memory forged =
+            MessageLib.Message({sourceChainId: uint64(L1), from: alice, to: address(receiver), data: hex"", nonce: 0});
         _deliver(forged);
         assertEq(receiver.calls(), 0);
         assertTrue(spokeB.failedL1Messages(MessageLib.hashMessage(forged)));
@@ -577,7 +578,9 @@ contract NativeRoutingTest is DomainTestBase {
         receiver.setPeer(uint64(L1), alice);
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(B, address(receiver), hex"11");
-        _deliver(MessageLib.Message(uint64(L1), alice, address(receiver), hex"11", 0));
+        _deliver(
+            MessageLib.Message({sourceChainId: uint64(L1), from: alice, to: address(receiver), data: hex"11", nonce: 0})
+        );
         assertEq(receiver.source(), L1);
         assertEq(receiver.sender(), alice);
         _deliver(_route(_send(address(receiver), hex"22")));
