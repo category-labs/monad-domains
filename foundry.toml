@@ -13,3 +13,6 @@ via_ir = false
 runs = 64
 depth = 64
 fail_on_revert = true
+
+[lint]
+severity = ["high", "medium", "low", "info"]
