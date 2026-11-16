@@ -5,7 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {DomainSpoke} from "../src/DomainSpoke.sol";
 import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
 import {TestERC20} from "./mocks/TestERC20.sol";
-import {BrokenPolicy, ConstantPolicy, ExpectingPolicy} from "./mocks/AccessPolicies.sol";
+import {BrokenPolicy, CalldataPolicy, ConstantPolicy} from "./mocks/AccessPolicies.sol";
 import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 
 contract RevertingConstructor {
@@ -54,6 +54,12 @@ contract DomainAccessControlTest is DomainTestBase {
 
     function _balance(address subject) internal pure returns (bytes memory) {
         return abi.encodeCall(IERC20.balanceOf, (subject));
+    }
+
+    function _assertAnswer(bytes memory query, bool expected) internal view {
+        (bool ok, bytes memory answer) = address(spoke).staticcall(query);
+        assertTrue(ok);
+        assertEq(answer, abi.encode(expected));
     }
 
     // ----- deployment -----
@@ -199,9 +205,9 @@ contract DomainAccessControlTest is DomainTestBase {
 
     function test_policyReceivesCallerContextAndCalldata() public {
         bytes memory data = _balance(bob);
-        address expecting = address(new ExpectingPolicy(alice, token, data));
+        address expecting = address(new CalldataPolicy(abi.encodeCall(spoke.canCall, (alice, token, data))));
         _policy(token, expecting);
-        assertTrue(spoke.canCall(alice, token, data));
+        assertTrue(IDomainAccessControl(spoke).canCall({caller: alice, context: token, data: data}));
         assertFalse(spoke.canCall(bob, token, data));
         assertFalse(spoke.canCall(alice, token, _balance(alice)));
         assertFalse(spoke.canCall(alice, token, abi.encodePacked(data, uint8(0))));
@@ -213,6 +219,37 @@ contract DomainAccessControlTest is DomainTestBase {
         address other = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
         _policy(other, expecting);
         assertFalse(spoke.canCall(alice, other, data));
+    }
+
+    function test_policyReceivesTheSpokesCalldataByteForByte() public {
+        bytes memory query = abi.encodeCall(spoke.canCall, (alice, token, _balance(bob)));
+        bytes memory extended = bytes.concat(query, hex"dead");
+        _policy(token, address(new CalldataPolicy(extended)));
+        _assertAnswer(extended, true);
+        _assertAnswer(query, false);
+    }
+
+    function test_malformedArgumentsRevertWithOrWithoutAPolicy() public {
+        _assertMalformedArgumentsRevert();
+        _policy(token, allowAll);
+        _assertMalformedArgumentsRevert();
+    }
+
+    function _assertMalformedArgumentsRevert() internal view {
+        bytes4 selector = spoke.canCall.selector;
+        uint256 highBit = 1 << 160;
+        // Empty data starts at offset 96 and has length zero.
+        _assertAnswer(abi.encodeWithSelector(selector, alice, token, 96, 0), true);
+        bytes[4] memory malformed = [
+            abi.encodeWithSelector(selector, uint160(alice) | highBit, token, 96, 0),
+            abi.encodeWithSelector(selector, alice, uint160(token) | highBit, 96, 0),
+            abi.encodeWithSelector(selector, alice, token, 128, 0),
+            abi.encodeWithSelector(selector, alice, token, 96, 1)
+        ];
+        for (uint256 i = 0; i < malformed.length; i++) {
+            (bool ok,) = address(spoke).staticcall(malformed[i]);
+            assertFalse(ok);
+        }
     }
 
     function test_policyIsLookedUpByContextNotByCode() public {
