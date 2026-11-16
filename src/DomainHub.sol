@@ -12,6 +12,8 @@ import {IDomainHub} from "./interfaces/IDomain.sol";
 import {IDomainMessageReceiver} from "./interfaces/IDomainMessageReceiver.sol";
 import {MessageLib} from "./libraries/MessageLib.sol";
 import {InputQueue} from "./libraries/InputQueue.sol";
+import {LatestBlock, LatestBlockLib} from "./libraries/LatestBlock.sol";
+import {QueueConfig, QueueConfigLib} from "./libraries/QueueConfig.sol";
 
 /// @notice Implementation behind the hub's ERC-1967 proxy (UUPS): the proxy's address is the
 /// hub's and its storage holds the hub's state. The owner replaces the implementation with
@@ -134,7 +136,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     ) external {
         if (domainChainId == block.chainid) revert L1ChainIdNotAllowed();
         uint256 queue = InputQueue.base(domainChainId);
-        if (InputQueue.load(queue, InputQueue.CONFIG) != 0) revert DomainAlreadyRegistered();
+        if (InputQueue.loadConfig(queue).isRegistered()) revert DomainAlreadyRegistered();
         if (quorum == 0) revert ZeroQuorum();
         if (quorum > validators.length) revert QuorumExceedsValidators();
         // Two disjoint groups of validators can then never both reach the quorum.
@@ -149,10 +151,10 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             revert InvalidEncryptionPubKey();
         }
 
-        uint256 queueConfig = (uint256(maxUnattestedPeriods_) << 64) | checkpointInterval;
-        InputQueue.store(queue, InputQueue.CONFIG, queueConfig);
+        QueueConfig queueConfig = QueueConfigLib.pack(maxUnattestedPeriods_, checkpointInterval);
+        InputQueue.storeConfig(queue, queueConfig);
         // The registering L1 block is the domain's block 0.
-        InputQueue.store(queue, InputQueue.LATEST, uint256(uint64(block.number)) << 64);
+        InputQueue.storeLatest(queue, LatestBlockLib.open(uint64(block.number), 0));
         InputQueue.State memory state;
         _openBlock(queue, state, queueConfig, 0, 0);
         InputQueue.storeState(queue, state);
@@ -177,8 +179,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         emit EncryptionPubKeyRegistered(domainChainId, encryptionPubKey);
     }
 
-    function isDomainRegistered(uint64 domainChainId) external view returns (bool) {
-        return _queueConfig(domainChainId) != 0;
+    function isDomainRegistered(uint64 domainChainId) public view returns (bool) {
+        return InputQueue.loadConfig(InputQueue.base(domainChainId)).isRegistered();
     }
 
     function getValidators(uint64 domainChainId) external view returns (address[] memory) {
@@ -199,12 +201,6 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function maxUnattestedPeriods(uint64 domainChainId) external view returns (uint8) {
         return _configs[domainChainId].maxUnattestedPeriods;
-    }
-
-    /// @dev `zero(184) | maxUnattestedPeriods(8) | checkpointInterval(64)`; zero for an
-    /// unregistered domain.
-    function _queueConfig(uint64 domainChainId) internal view returns (uint256) {
-        return InputQueue.load(InputQueue.base(domainChainId), InputQueue.CONFIG);
     }
 
     function encryptionPubKeys(uint64 domainChainId) external view returns (bytes memory) {
@@ -272,7 +268,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             domainBlockNumbers[domainChainId] = domainBlockNumber;
             // The attested state covers every input up to this height: stop holding them.
             uint256 queue = InputQueue.base(domainChainId);
-            uint64 latestL1Block = uint64(InputQueue.load(queue, InputQueue.LATEST) >> 64);
+            uint64 latestL1Block = InputQueue.loadLatest(queue).l1BlockNumber();
             InputQueue.release(
                 queue, domainBlockNumber / checkpointInterval, _period(latestL1Block, checkpointInterval)
             );
@@ -290,7 +286,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         returns (bool success)
     {
         if (message.sourceChainId == message.destinationChainId) revert SameDomain();
-        if (_queueConfig(message.sourceChainId) == 0) revert DomainNotRegistered(message.sourceChainId);
+        if (!isDomainRegistered(message.sourceChainId)) revert DomainNotRegistered(message.sourceChainId);
         bool toL1 = message.destinationChainId == block.chainid;
         if (toL1) {
             if (message.to == address(0)) revert ZeroTarget();
@@ -358,7 +354,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function sequenceToDomain(uint64 domainChainId, bytes calldata rlpTx) external payable {
         uint256 queue = InputQueue.base(domainChainId);
-        uint256 config = _registeredConfig(domainChainId, queue);
+        QueueConfig config = _registeredConfig(domainChainId, queue);
         uint256 minFee = minSequencingFee(rlpTx.length);
         if (msg.value < minFee) revert SequencingFeeTooLow(minFee);
         _recordInput(queue, config, InputQueue.loadState(queue), InputQueue.TRANSACTION, msg.value, rlpTx);
@@ -404,7 +400,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 fee
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
-        uint256 config = _registeredConfig(domainChainId, queue);
+        QueueConfig config = _registeredConfig(domainChainId, queue);
         {
             uint256 minFee = minDeliveryFee(data.length);
             if (fee < minFee) revert DeliveryFeeTooLow(minFee);
@@ -435,7 +431,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 fee
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
-        uint256 config = _registeredConfig(domainChainId, queue);
+        QueueConfig config = _registeredConfig(domainChainId, queue);
         if (_configs[domainChainId].encryptionPubKey.length == 0) revert NoEncryptionPubKey(domainChainId);
         {
             uint256 minFee = minDeliveryFee(ciphertext.length);
@@ -464,9 +460,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     // ---------------------------------------------------------------------
 
     /// @dev The config word of `queue`, the queue of `domainChainId`, which must be registered.
-    function _registeredConfig(uint64 domainChainId, uint256 queue) internal view returns (uint256 config) {
-        config = InputQueue.load(queue, InputQueue.CONFIG);
-        if (config == 0) revert DomainNotRegistered(domainChainId);
+    function _registeredConfig(uint64 domainChainId, uint256 queue) internal view returns (QueueConfig config) {
+        config = InputQueue.loadConfig(queue);
+        if (!config.isRegistered()) revert DomainNotRegistered(domainChainId);
     }
 
     /// @dev Records one input in the domain's queue and counts its gas and its words against the
@@ -474,29 +470,26 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     /// next block. Adding the fee to the domain's `accruedFees` is left to the caller.
     function _recordInput(
         uint256 queue,
-        uint256 config,
+        QueueConfig config,
         InputQueue.State memory state,
         uint8 kind,
         uint256 fee,
         bytes memory payload
     ) internal {
-        uint256 latest = InputQueue.load(queue, InputQueue.LATEST);
-        uint256 gasSold = latest >> 192;
-        uint256 inputWords = uint64(latest >> 128);
-        if (uint64(latest >> 64) != block.number) {
-            uint64 domainBlockNumber = uint64(latest) + 1;
-            _openBlock(queue, state, config, uint64(latest >> 64), domainBlockNumber);
-            latest = (uint256(uint64(block.number)) << 64) | domainBlockNumber;
-            gasSold = 0;
-            inputWords = 0;
+        LatestBlock latest = InputQueue.loadLatest(queue);
+        uint64 previousL1Block = latest.l1BlockNumber();
+        if (previousL1Block != block.number) {
+            uint64 domainBlockNumber = latest.domainBlockNumber() + 1;
+            _openBlock(queue, state, config, previousL1Block, domainBlockNumber);
+            latest = LatestBlockLib.open(uint64(block.number), domainBlockNumber);
         }
-        gasSold += fee / DOMAIN_GAS_PRICE;
+        uint256 gasSold = latest.gasSold() + fee / DOMAIN_GAS_PRICE;
         if (gasSold > DOMAIN_BLOCK_GAS_LIMIT) revert DomainBlockGasLimitExceeded(gasSold, DOMAIN_BLOCK_GAS_LIMIT);
-        inputWords += InputQueue.inputWords(payload.length);
+        uint256 inputWords = latest.inputWords() + InputQueue.inputWords(payload.length);
         if (inputWords > DOMAIN_BLOCK_WORD_LIMIT) {
             revert DomainBlockSizeLimitExceeded(inputWords, DOMAIN_BLOCK_WORD_LIMIT);
         }
-        InputQueue.store(queue, InputQueue.LATEST, (gasSold << 192) | (inputWords << 128) | uint128(latest));
+        InputQueue.storeLatest(queue, latest.withUsage(gasSold, inputWords));
 
         // The gas limit above keeps `fee` far below the 88 bits a header holds.
         InputQueue.push(queue, state, InputQueue.inputHeader(kind, fee), payload);
@@ -508,14 +501,14 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     function _openBlock(
         uint256 queue,
         InputQueue.State memory state,
-        uint256 config,
+        QueueConfig config,
         uint64 previousL1Block,
         uint64 domainBlockNumber
     ) internal {
-        uint64 checkpointInterval = uint64(config);
+        uint64 checkpointInterval = config.checkpointInterval();
         uint64 period = _period(uint64(block.number), checkpointInterval);
         if (state.head == state.tail || period != _period(previousL1Block, checkpointInterval)) {
-            InputQueue.openPeriod(queue, state, period, uint8(config >> 64));
+            InputQueue.openPeriod(queue, state, period, config.maxUnattestedPeriods());
         }
         // The probe fails on an L1 revision without slot numbers, taking the gas it was given.
         uint56 slotNumber;
@@ -530,8 +523,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     function blockGas(uint64 domainChainId) external view returns (uint64 blockNumber, uint192 gasSold) {
-        uint256 latest = InputQueue.load(InputQueue.base(domainChainId), InputQueue.LATEST);
-        return (uint64(latest >> 64), uint192(latest >> 192));
+        LatestBlock latest = InputQueue.loadLatest(InputQueue.base(domainChainId));
+        return (latest.l1BlockNumber(), latest.gasSold());
     }
 
     function latestDomainBlock(uint64 domainChainId)
@@ -539,8 +532,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         view
         returns (uint64 l1BlockNumber, uint64 domainBlockNumber)
     {
-        uint256 latest = InputQueue.load(InputQueue.base(domainChainId), InputQueue.LATEST);
-        return (uint64(latest >> 64), uint64(latest));
+        LatestBlock latest = InputQueue.loadLatest(InputQueue.base(domainChainId));
+        return (latest.l1BlockNumber(), latest.domainBlockNumber());
     }
 
     function primeInputQueue(uint64 domainChainId, uint256 from, uint256 count) external {
