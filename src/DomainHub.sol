@@ -166,7 +166,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         address feeRecipient,
         bytes calldata encryptionPubKey,
         uint64 checkpointInterval,
-        uint8 maxUnattestedPeriods
+        uint8 maxUnattestedPeriods_
     ) external {
         if (domainChainId == block.chainid) revert L1ChainIdNotAllowed();
         uint256 queue = InputQueue.base(domainChainId);
@@ -177,7 +177,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         if (2 * quorum <= validators.length) revert QuorumNotMajority();
         if (feeRecipient == address(0)) revert ZeroFeeRecipient();
         if (checkpointInterval == 0) revert ZeroCheckpointInterval();
-        if (maxUnattestedPeriods == 0 || maxUnattestedPeriods > InputQueue.MAX_PERIODS) {
+        if (maxUnattestedPeriods_ == 0 || maxUnattestedPeriods_ > InputQueue.MAX_PERIODS) {
             revert InvalidMaxUnattestedPeriods();
         }
         // All zero is not a usable X25519 public key.
@@ -185,7 +185,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             revert InvalidEncryptionPubKey();
         }
 
-        uint256 queueConfig = (uint256(maxUnattestedPeriods) << 64) | checkpointInterval;
+        uint256 queueConfig = (uint256(maxUnattestedPeriods_) << 64) | checkpointInterval;
         InputQueue.store(queue, InputQueue.CONFIG, queueConfig);
         // The registering L1 block is the domain's block 0.
         InputQueue.store(queue, InputQueue.LATEST, uint256(uint64(block.number)) << 64);
@@ -197,7 +197,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
         DomainConfig storage config = _configs[domainChainId];
         config.checkpointInterval = checkpointInterval;
-        config.maxUnattestedPeriods = maxUnattestedPeriods;
+        config.maxUnattestedPeriods = maxUnattestedPeriods_;
         config.feeRecipient = feeRecipient;
         config.quorum = quorum;
         config.encryptionPubKey = encryptionPubKey;
