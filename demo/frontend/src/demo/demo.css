@@ -1,0 +1,1425 @@
+/* The /demo page: two customers' wallets side by side. Builds on ../styles.css tokens. */
+
+.split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.split > .panel + .panel {
+  margin-top: 0;
+}
+
+@media (max-width: 860px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wallet {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.wallet-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.wallet-name {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.wallet-kind {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.wallet-address {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.wallet-address:hover {
+  border-color: var(--border-2);
+  color: var(--text);
+}
+
+.wallet-list {
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+
+.wallet-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.wallet-item + .wallet-item {
+  border-top: 1px solid var(--border);
+}
+
+.wallet-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.wallet-item-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.wallet-item-where {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.wallet-item-amount {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wallet-row-unit {
+  font-size: 0.8em;
+  opacity: 0.7;
+}
+
+.wallet-public {
+  padding: 14px 14px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.wallet-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wallet-status-line {
+  display: flex;
+  min-height: 20px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.wallet-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wallet-status.error-text {
+  color: var(--error);
+}
+
+/* the original view, below the wallets: no second top margin */
+/* A heading between the page's sections. */
+.section-heading a {
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+
+.section-heading a:hover {
+  text-decoration: underline;
+}
+
+.section-heading {
+  margin: 8px 0 16px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* The three domains, at the top of the page; the viewer picker sits under the board. */
+.classic-board {
+  margin-bottom: 24px;
+}
+
+/* the three domains of the top figure at the same width (stacked below 1100px, as on the main page) */
+.classic-board .board {
+  grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr) 72px minmax(0, 1fr);
+}
+
+@media (max-width: 1180px) {
+  .classic-board .board {
+    grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr);
+  }
+}
+
+/* The top figure keeps the three domains side by side as long as the two wallets below fit
+   next to each other (down to 860px), where the shared board would already stack them: the
+   private domains at the same height again, the rails straight between the boxes. */
+@media (max-width: 1100px) and (min-width: 861px) {
+  /* tight: the private domains (with their three-column KYC tables) get more of the width,
+     the rails less, and the level and amount columns are a little slimmer */
+  .classic-board .board {
+    grid-template-columns: minmax(0, 1.2fr) 16px minmax(0, 0.9fr) 16px minmax(0, 1.2fr);
+  }
+  .classic-board .station {
+    padding-inline: 12px;
+  }
+  .classic-board .ledger-group.has-col .balance-value,
+  .classic-board .ledger-group.has-col .ledger-sub-right {
+    width: 84px;
+  }
+  .classic-board .ledger-col {
+    width: 36px;
+  }
+  .classic-board .ledger-group.has-col .balance-row,
+  .classic-board .ledger-group.has-col .ledger-sub {
+    gap: 6px;
+  }
+  .classic-board .station-A .station-body,
+  .classic-board .station-B .station-body {
+    min-height: var(--domain-body-height, auto);
+  }
+  .classic-board .board > .rail {
+    height: calc(var(--domain-body-height, 0px) + 42px);
+    padding: 0;
+    transform: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .classic-board .board {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Too narrow for the three domains side by side (the wallets stack too): a small map of all
+   three, and only the domain picked in it drawn in full. */
+.classic-board .domain-map {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .classic-board .domain-map {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) 14px minmax(0, 1fr);
+    align-items: stretch;
+    margin-bottom: 14px;
+  }
+  .classic-board .board > .rail,
+  .classic-board .board > .station:not(.focused) {
+    display: none;
+  }
+}
+
+/* the gap between two map boxes: no line, as between the full domains */
+.domain-map-link {
+  align-self: center;
+}
+
+.domain-map-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.domain-map-box.map-A,
+.domain-map-box.map-B {
+  background: var(--private);
+  border-color: var(--private);
+  color: var(--on-private);
+}
+
+.domain-map-box:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+/* the domain shown below */
+.domain-map-box.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* where a running payment is right now */
+.domain-map-box.active:not(.on) {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.domain-map-tag {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.domain-map-box.map-A .domain-map-tag,
+.domain-map-box.map-B .domain-map-tag {
+  color: var(--on-private-muted);
+}
+
+.domain-map-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* the miniature ledgers inside a map box */
+.domain-map-ledgers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.mini-ledger {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 5px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.mini-ledger-name {
+  font-family: var(--mono);
+  font-size: 7px;
+  line-height: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.mini-row {
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+}
+
+.mini-row:nth-child(odd) {
+  width: 78%;
+}
+
+.domain-map-box.map-A .mini-ledger,
+.domain-map-box.map-B .mini-ledger {
+  border-color: color-mix(in srgb, var(--on-private) 14%, transparent);
+  background: color-mix(in srgb, var(--on-private) 6%, transparent);
+}
+
+.domain-map-box.map-A .mini-ledger-name,
+.domain-map-box.map-B .mini-ledger-name {
+  color: var(--on-private-muted);
+}
+
+.domain-map-box.map-A .mini-row,
+.domain-map-box.map-B .mini-row {
+  background: color-mix(in srgb, var(--on-private) 22%, transparent);
+}
+
+/* at the bottom of each map box, whatever its ledgers' height */
+.domain-map-hint {
+  margin-top: auto;
+  padding-top: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-strong);
+}
+
+.domain-map-box.map-A .domain-map-hint,
+.domain-map-box.map-B .domain-map-hint {
+  color: color-mix(in srgb, var(--accent) 55%, var(--on-private));
+}
+
+/* no dotted line between the domains while nothing travels on it */
+.classic-board .rail-seg:not(.live) {
+  border-top-color: transparent;
+}
+
+.classic-board .viewer {
+  margin: 18px 0 0;
+}
+
+.page.wallets-page {
+  padding-bottom: 48px;
+}
+
+/* the send form inside a wallet: from -> to on one line, then amount and recipient */
+.wallet-send {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.wallet-arrow {
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.wallet-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wallet-field .field-box,
+.wallet-field .field-box input {
+  width: 100%;
+  min-width: 0;
+}
+
+.wallet-field select {
+  height: 44px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-control);
+  min-width: 0;
+}
+
+.wallet-field-wide,
+.wallet-send-note {
+  grid-column: 1 / -1;
+}
+
+.wallet-send-note {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Why Send is greyed out. */
+.wallet-send-blocked {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--error) 7%, var(--surface));
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.wallet-send-blocked-label {
+  font-weight: 600;
+  color: var(--error);
+}
+
+@media (max-width: 480px) {
+  .wallet-send {
+    grid-template-columns: 1fr;
+  }
+  .wallet-arrow {
+    display: none;
+  }
+}
+
+/* the Monad public network's transactions, below the wallets */
+.chain-feed {
+  margin-top: 24px;
+  /* drag the box's bottom-right corner to make it taller or shorter; the table fills it */
+  display: flex;
+  flex-direction: column;
+  resize: vertical;
+  overflow: hidden;
+  min-height: 200px;
+}
+
+.chain-feed > * {
+  flex: none;
+}
+
+.chain-feed-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+/* the title and its note take what the filters leave; the filters never move under them */
+.chain-feed-head > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chain-feed-head > .domain-feed-toggles {
+  flex: none;
+}
+
+/* too narrow for a filter beside the title: no filter (its default applies) */
+@container feed (max-width: 760px) {
+  .chain-feed-head > .domain-feed-toggles {
+    display: none;
+  }
+}
+
+
+
+
+
+
+
+
+
+.chain-feed-sub {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* where the table will be: a box, so it is clear rows appear here */
+.chain-feed-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+  margin: 12px 0 0;
+  padding: 20px 24px;
+  border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--border) 35%, transparent);
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* the transaction table: at most 420px until the box is resized, then whatever fits */
+.chain-feed > .chain-feed-list {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.chain-feed[style*="height"] > .chain-feed-list {
+  max-height: none;
+}
+
+.chain-feed-list {
+  max-height: 420px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+
+.chain-row {
+  display: grid;
+  grid-template-columns: 86px 84px 76px minmax(0, 1fr) 100px 190px;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.chain-row + .chain-row {
+  border-top: 1px solid var(--border);
+}
+
+.chain-row-head {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* the time never wraps: its column fits "10:31:54 AM" */
+.chain-time {
+  white-space: nowrap;
+}
+
+.chain-time,
+.chain-hash {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.chain-hash a {
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+
+.chain-hash a:hover {
+  text-decoration: underline;
+}
+
+/* Compact: names wrap onto a second line, never more. */
+.chain-from,
+.chain-to {
+  font-weight: 500;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.chain-action {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chain-action-main {
+  overflow-wrap: anywhere;
+}
+
+.chain-action-detail {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The explanation is the demo's commentary, not what the chain shows: set off by a rule. */
+.chain-purpose,
+.chain-purpose-head {
+  align-self: stretch;
+  /* reach over the row's padding, so the rules of all rows join into one line */
+  margin-block: -10px;
+  padding-block: 10px;
+  padding-left: 12px;
+  border-left: 3px double var(--border-2);
+}
+
+.chain-purpose {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.chain-purpose-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* a private transfer, seen from outside: only ciphertext */
+.chain-row.encrypted .chain-action-main {
+  color: var(--accent-strong);
+}
+
+
+
+.wallet-field > .field-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* Token lines: one per currency, expanding into its balance on each network. */
+.wallet-token + .wallet-token,
+.wallet-token + .wallet-item,
+.wallet-item + .wallet-token {
+  border-top: 1px solid var(--border);
+}
+
+.wallet-token-head {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wallet-token-head:hover {
+  background: var(--surface-2);
+}
+
+.wallet-token-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.wallet-token:first-child .wallet-token-head {
+  border-radius: var(--r) var(--r) 0 0;
+}
+
+.wallet-chevron {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 160ms var(--ease);
+}
+
+.wallet-token.open .wallet-chevron {
+  transform: rotate(180deg);
+}
+
+.wallet-holdings {
+  list-style: none;
+  margin: 0 14px 10px 58px;
+  border-left: 2px solid var(--border);
+}
+
+.wallet-holding {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.wallet-holding .wallet-item-name {
+  font-size: 13px;
+}
+
+.wallet-holding .wallet-item-amount {
+  font-size: 13px;
+  /* line up with the total above, which has the chevron to its right */
+  margin-right: 14px;
+}
+
+.wallet-net-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.wallet-net-dot.private {
+  background: var(--private);
+}
+
+.wallet-holding-bar {
+  flex: 1;
+  max-width: 90px;
+  height: 4px;
+  margin-left: auto;
+  border-radius: 2px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.wallet-holding-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent-soft);
+}
+
+.wallet-holding-bar + .wallet-item-amount {
+  margin-left: 0;
+}
+
+.wallet-chevron-space {
+  flex-shrink: 0;
+  width: 14px;
+}
+
+/* The two private domains' transactions, below the Monad feed, in the same table format. */
+.domain-feeds {
+  display: block;
+}
+
+.domain-feed-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.domain-feed-toggle-note {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.domain-feed-toggle {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* the domain tables have a Type column after the time */
+.typed-row {
+  grid-template-columns: 86px 64px 96px 96px minmax(0, 1fr) 100px 190px;
+}
+
+.tx-type {
+  line-height: 1.3;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* the sender may take a line more here: its origin goes underneath */
+.typed-row .chain-from,
+.typed-row .chain-to {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+}
+
+/* where a sender or recipient is, under its name (in the narrow columns of the wide table);
+   never broken inside: "(Domain A)" wraps as a whole */
+.tx-origin {
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* delivered by the protocol: a message from Monad or the other domain */
+.tx-type.protocol {
+  color: var(--accent-strong);
+}
+
+
+.typed-row.routine .chain-action-main {
+  color: var(--text-2);
+}
+
+/* ———————— Narrow transaction tables: two rows per transaction ————————
+   Driven by the table's own width (its box), not the window's. Row 1: time (and type), from
+   and to; row 2: the payload. The explanation keeps a column of its own over both rows, and is
+   dropped when even that is too tight. The Transaction column is dropped. In every row (and the header) the last three cells
+   are payload, hash and explanation, in that order. */
+.chain-feed {
+  container: feed / inline-size;
+}
+
+@container feed (max-width: 880px) {
+  /* the explanation keeps the wide table's 190px until the phone layout */
+  .chain-row {
+    grid-template-columns: 86px minmax(0, 1fr) minmax(0, 1fr) 190px;
+    row-gap: 8px;
+  }
+  .typed-row {
+    grid-template-columns: 86px 60px minmax(0, 1fr) minmax(0, 1fr) 190px;
+  }
+  /* the chain right after the name, "Bridge B (Monad)" (a space in the markup separates them) */
+  .tx-origin {
+    display: inline;
+  }
+  /* the payload's second line (sizes, ciphertext, details) is dropped (a wider window shows it) */
+  .chain-action-detail {
+    display: none;
+  }
+  /* no Transaction column: the hash is dropped (a wider window shows it) */
+  .chain-row > :nth-last-child(2) {
+    display: none;
+  }
+  /* the payload: the whole second row, up to the explanation */
+  .chain-row > :nth-last-child(3) {
+    grid-row: 2;
+    grid-column: 1 / -2;
+  }
+  /* the explanation: its own column, over both rows (its rule joins the next row's) */
+  .chain-row > :last-child {
+    grid-row: 1 / span 2;
+    grid-column: -2;
+  }
+}
+
+@container feed (max-width: 600px) {
+  /* Phones: time, from and to stay on one line; the type goes under the time and the payload
+     takes the rest of that second line. The explanation and the hash are dropped. A name's
+     chain follows it and, when it does not fit, wraps as a whole under it. */
+  .chain-row,
+  .typed-row {
+    grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 10px;
+    padding-inline: 10px;
+  }
+  .typed-row > :nth-child(2) {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .chain-row > :nth-last-child(3) {
+    grid-column: 1 / -1;
+  }
+  .typed-row > :nth-last-child(3) {
+    grid-column: 2 / -1;
+  }
+  .chain-time {
+    font-size: 11px;
+  }
+  /* no room for its column: the explanation is dropped (a wider window shows it) */
+  .chain-row > :last-child,
+  .typed-row > :last-child {
+    display: none;
+  }
+}
+
+/* ———————— How the messages flow (the diagram at the bottom) ———————— */
+
+.flow-diagram {
+  margin-top: 24px;
+}
+
+/* room between the title and the route picker / step title below it */
+.flow-diagram > .chain-feed-head {
+  margin-bottom: 24px;
+}
+
+.flow-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  /* the route picker and the step title share the first row, centred on each other */
+  grid-template-areas:
+    "route title"
+    "picture steps";
+  gap: 14px 24px;
+  align-items: start;
+}
+
+.flow-route {
+  grid-area: route;
+  align-self: center;
+}
+
+.flow-steps-title {
+  grid-area: title;
+  align-self: center;
+}
+
+.flow-svg {
+  grid-area: picture;
+}
+
+.flow-steps {
+  grid-area: steps;
+}
+
+@media (max-width: 980px) {
+  .flow-body {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "route"
+      "picture"
+      "title"
+      "steps";
+  }
+}
+
+.flow-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  font-family: var(--font);
+}
+
+.flow-zone {
+  stroke-width: 1;
+}
+
+.flow-zone.private {
+  fill: var(--private);
+  stroke: var(--private);
+}
+
+.flow-zone.public {
+  fill: var(--surface-2);
+  stroke: var(--border-2);
+}
+
+.flow-zone-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  fill: var(--muted);
+}
+
+.flow-zone-label.private {
+  fill: var(--on-private-muted);
+}
+
+
+.flow-hop {
+  fill: none;
+  /* the same width on screen whatever size the diagram is drawn at */
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+
+/* MPS messages are purple, transactions black; a lock marks what is encrypted */
+.flow-diagram .encrypted,
+.flow-diagram .clear {
+  --flow: var(--accent);
+}
+
+.flow-diagram .tx,
+.flow-diagram .public {
+  --flow: var(--text);
+}
+
+.flow-diagram .read {
+  --flow: var(--muted);
+}
+
+/* a call between contracts on the same network */
+.flow-diagram .call {
+  --flow: var(--muted);
+}
+
+.flow-diagram .call.on-dark {
+  --flow: var(--on-private-muted);
+}
+
+/* calls are dotted: round dots, 2px apart on screen whatever the diagram's size */
+.flow-hop.call {
+  stroke-dasharray: 0.1 5;
+  stroke-linecap: round;
+}
+
+/* the route picker, one sentence: "Alder & Co. sends [from] to Brightline Ltd. [to]" */
+.flow-route {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.flow-route select {
+  font: 500 14px / 18px var(--font);
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-control);
+  background: var(--field);
+  color: var(--text);
+}
+
+.flow-hop {
+  stroke: var(--flow);
+}
+
+.flow-arrowhead {
+  fill: var(--flow);
+}
+
+/* over the dark private domains, transactions are drawn light (MPS messages stay purple) */
+.flow-diagram .tx.on-dark,
+.flow-diagram .public.on-dark {
+  --flow: var(--on-private);
+}
+
+
+
+.flow-node rect {
+  stroke-width: 1;
+  transition: stroke 0.2s;
+}
+
+.flow-node.public rect {
+  fill: var(--surface);
+  stroke: var(--border-2);
+}
+
+.flow-node.private rect {
+  fill: var(--private-raised);
+  stroke: var(--private-line);
+}
+
+.flow-node.active rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.flow-node-label {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--text);
+}
+
+.flow-node-sub {
+  font-size: 10.5px;
+  fill: var(--muted);
+}
+
+.flow-node.private .flow-node-label {
+  fill: var(--on-private);
+}
+
+.flow-node.private .flow-node-sub {
+  fill: var(--on-private-muted);
+}
+
+
+/* a ring with a white core, the same size as the lock (outer radius 11.75) */
+.flow-dot {
+  fill: var(--surface);
+  stroke: var(--flow);
+  stroke-width: 4;
+}
+
+/* an encrypted message or transaction travels as a lock */
+.flow-lock-bg {
+  fill: var(--surface);
+  stroke: var(--flow);
+  stroke-width: 1.5;
+}
+
+.flow-lock-body {
+  fill: var(--flow);
+}
+
+.flow-lock-shackle {
+  fill: none;
+  stroke: var(--flow);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.flow-step-lock {
+  margin-left: auto;
+  color: var(--flow);
+  display: inline-flex;
+}
+
+.flow-legend .lock-glyph {
+  color: var(--text-2);
+}
+
+/* the moving message: a lock while encrypted; where it enters a domain it blinks, then opens into a dot */
+.flow-mover[data-phase="lock"] .flow-dot,
+.flow-mover[data-phase="blink"] .flow-dot,
+.flow-mover[data-phase="dot"] .flow-lock,
+.flow-mover[data-phase="blink-dot"] .flow-lock {
+  display: none;
+}
+
+/* about to change: the lock blinks before it opens, the dot before it is locked */
+.flow-mover[data-phase="blink"] .flow-lock,
+.flow-mover[data-phase="blink-dot"] .flow-dot {
+  animation: flow-blink 0.4s ease-in-out infinite;
+}
+
+/* only where it changes form - encrypted <-> plaintext - does it change size */
+.flow-mover[data-changing] .flow-lock,
+.flow-mover[data-changing] .flow-dot {
+  animation: flow-open 0.4s ease-out;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+
+
+@keyframes flow-blink {
+  50% {
+    opacity: 0.15;
+  }
+}
+
+@keyframes flow-open {
+  from {
+    transform: scale(1.5);
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-mover {
+    display: none;
+  }
+}
+
+.flow-steps-title {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.flow-steps-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.flow-steps ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.flow-step {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-step:hover {
+  background: var(--surface-2);
+}
+
+.flow-step.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.flow-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.flow-step-kind {
+  flex: none;
+  width: 34px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--flow);
+}
+
+.flow-step-text {
+  margin: 14px 0 0;
+  min-height: 6.5em;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.flow-controls {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.flow-controls .btn {
+  min-height: 36px;
+  padding: 0 14px;
+}
+
+.flow-legend {
+  margin: 14px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.flow-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* the flow picker and the viewer picker wrap on phones instead of running off the screen */
+@media (max-width: 480px) {
+  .flow-diagram .segmented,
+  .classic-board .segmented {
+    flex-wrap: wrap;
+  }
+  .flow-diagram .segment,
+  .classic-board .segment {
+    padding: 0 10px;
+  }
+}
+
+.flow-key {
+  display: inline-block;
+  width: 22px;
+  border-top: 2.5px solid var(--flow);
+}
+
+.flow-key.call {
+  border-top-style: dotted;
+}
+
+/* ———————— the header's links to the page's parts ———————— */
+
+.topnav {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+
+.topnav a {
+  padding: 6px 10px;
+  border-radius: var(--r-control);
+  /* the same lettering as "Private Settlement Domains" beside the logo */
+  font: 500 12px / 16px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.topnav a:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.topnav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* a link lands a little above its part, not flush with the window's top */
+#transact,
+/* the menu's jumps land below the sticky header */
+.section-anchor {
+  scroll-margin-top: 80px;
+}
+
+/* the Explorer part: its heading below the wallets, the Monad table right under it */
+#explorer > .section-heading {
+  margin-top: 40px;
+}
+
+#explorer > .section-heading + .chain-feed {
+  margin-top: 0;
+}
+
+/* the Message Flows part likewise: its heading, the diagram's box right under it */
+#message-flows > .section-heading {
+  margin-top: 40px;
+}
+
+#message-flows > .section-heading + .flow-diagram {
+  margin-top: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* phones: the links take their own line under the brand */
+@media (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .topnav {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+  }
+  /* the wrapped sticky header is taller: the jumps land below it */
+  #transact,
+  .section-anchor {
+    scroll-margin-top: 140px;
+  }
+}
+
+/* phones: the menu fits the width (and may wrap) */
+@media (max-width: 480px) {
+  .topnav {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .topnav a {
+    padding: 6px 6px;
+    letter-spacing: 0.06em;
+  }
+}

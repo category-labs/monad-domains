@@ -1,0 +1,40 @@
+{
+  "name": "testnet",
+  "l1ChainId": 10143,
+  "hub": "0x74eE444D0957B8A9058b64cf0d223B8F9c6D6f43",
+  "rate": {
+    "num": "12",
+    "den": "10"
+  },
+  "tokens": {
+    "eur": "0x5c6d019390ef64743cf317a840992e65f3389e76",
+    "usd": "0xb13ee5ed7f3355e336170b0657f72503a2eaa346"
+  },
+  "pool": "0xc46a1b80a8f971217abfbe989275583434a6d294",
+  "reversePool": "0x6a34db8fda3fde02cbf8a232f61ed6890e106691",
+  "bankOperator": "0xBfa09e90FEfB59BDe8041c415bd0FF712Ea8c72b",
+  "domains": {
+    "A": {
+      "chainId": 2257886470480705,
+      "spoke": "0x000000000000000000446f6d61696E53706f6B65",
+      "encryptionPubKey": "0x61ca23a729a2b2d5b9056db02330f37ff8149497bfd2454667d3f9d2e7cd9a5b",
+      "startBlock": 0,
+      "l1StartBlock": 88883109,
+      "l1Bridge": "0x8d978166883e6f1b34b3f965b7201356c247fa4c",
+      "domainBridge": "0x135fe33f6564613E56E2D73FD8313e5C1eAB643F",
+      "bank": "0x08B46FA7C0c23eE2E29e9d08b92813D3283C0Ac3",
+      "token": "0x5c6d019390ef64743cf317a840992e65f3389e76"
+    },
+    "B": {
+      "chainId": 2306448804619248,
+      "spoke": "0x000000000000000000446f6d61696E53706f6B65",
+      "encryptionPubKey": "0xea02936db6922123032eec7fcc809f5556d81f5fb874852c2220c5f9a197a506",
+      "startBlock": 0,
+      "l1StartBlock": 88883137,
+      "l1Bridge": "0xb9dd3900a47924372f3ca5758f9285d55a47b6c7",
+      "domainBridge": "0x135fe33f6564613E56E2D73FD8313e5C1eAB643F",
+      "bank": "0x08B46FA7C0c23eE2E29e9d08b92813D3283C0Ac3",
+      "token": "0xb13ee5ed7f3355e336170b0657f72503a2eaa346"
+    }
+  }
+}

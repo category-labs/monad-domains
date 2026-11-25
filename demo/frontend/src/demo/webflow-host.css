@@ -1,0 +1,27 @@
+/*
+ * Only in the Webflow build (src/demo/webflow.tsx). The host page's site CSS styles bare
+ * elements (body, h1-h6, p, label, input, ...: font-family, margins, line-height, weight),
+ * and an element rule beats the font and spacing the app inherits from :root and its `*`
+ * reset. These rules undo that inside the mount point and nowhere else.
+ *
+ * Specificity is kept at one element (:where() adds nothing), so the host's element rules
+ * lose by source order (this bundle loads after the site CSS) while every class rule of the
+ * app still wins over this file.
+ */
+:where(#root) {
+  font-family: var(--font);
+}
+
+:where(#root) :is(h1, h2, h3, h4, h5, h6, p, label, input, button, select, textarea) {
+  /* what the standalone page gets: the user-agent value, or inherited from :root */
+  font-family: revert;
+  font-size: revert;
+  font-weight: revert;
+  line-height: revert;
+  letter-spacing: revert;
+  color: revert;
+  display: revert;
+  /* the app's `*` reset */
+  margin: 0;
+  padding: 0;
+}
