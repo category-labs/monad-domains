@@ -8,14 +8,15 @@ import {IDomainAccessControl} from "../interfaces/IDomainAccessControl.sol";
 /// restricted to the DomainBridge that deployed it.
 /// L1_TOKEN is the counterpart L1 token address, only for metadata purposes.
 contract BridgedERC20 is ERC20 {
-    error NotBridge();
+    /// @notice `caller` is not the DomainBridge that deployed this token.
+    error Unauthorized(address caller);
 
     address public immutable BRIDGE;
     address public immutable L1_TOKEN;
     uint8 internal immutable _TOKEN_DECIMALS;
 
     modifier onlyBridge() {
-        if (msg.sender != BRIDGE) revert NotBridge();
+        if (msg.sender != BRIDGE) revert Unauthorized(msg.sender);
         _;
     }
 

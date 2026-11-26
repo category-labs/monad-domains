@@ -7,8 +7,11 @@ import {IDomainAccessControl, IDomainAccessPolicy} from "../interfaces/IDomainAc
 /// target's policy owner on `SPOKE`. A selector without a rule is open. Approved readers of a
 /// (target, selector) pass every rule.
 contract DomainAccessRules is IDomainAccessPolicy {
-    error NotPolicyOwner();
-    error ZeroSpoke();
+    /// @notice `caller` is not the target's policy owner on `SPOKE`.
+    error Unauthorized(address caller);
+    /// @notice The spoke address is zero.
+    error ZeroAddress();
+    /// @notice A `SubjectMatch` rule lists no argument words.
     error NoSubjectArguments();
 
     enum AccessMode {
@@ -40,12 +43,12 @@ contract DomainAccessRules is IDomainAccessPolicy {
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = SPOKE.policyOwners(target);
-        if (policyOwner == address(0) || msg.sender != policyOwner) revert NotPolicyOwner();
+        if (policyOwner == address(0) || msg.sender != policyOwner) revert Unauthorized(msg.sender);
         _;
     }
 
     constructor(IDomainAccessControl spoke) {
-        if (address(spoke) == address(0)) revert ZeroSpoke();
+        if (address(spoke) == address(0)) revert ZeroAddress();
         SPOKE = spoke;
     }
 

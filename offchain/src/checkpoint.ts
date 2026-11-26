@@ -52,6 +52,15 @@ export const HUB_CHECKPOINT_ABI = parseAbi([
   "function quorums(uint64 domainChainId) view returns (uint256)",
   "function stateTransitionDigest(uint64 domainChainId, uint64 domainBlockNumber, bytes32 newBlockHash, bytes32 domainAnchor) view returns (bytes32)",
   "function submitStateSignature(uint64 domainChainId, uint64 domainBlockNumber, bytes32 newBlockHash, bytes32 domainAnchor, bytes signature)",
+  "error DomainNotRegistered(uint64 domainChainId)",
+  "error StaleBlockNumber(uint64 latestBlockNumber)",
+  "error BlockNumberNotInPast(uint256 currentBlockNumber)",
+  "error BlockNumberOffSchedule(uint64 checkpointInterval)",
+  "error ECDSAInvalidSignature()",
+  "error ECDSAInvalidSignatureLength(uint256 length)",
+  "error ECDSAInvalidSignatureS(bytes32 s)",
+  "error NotValidator(address signer)",
+  "error AlreadyVoted(address signer)",
 ]);
 
 export const SPOKE_BATCH_ABI = parseAbi([

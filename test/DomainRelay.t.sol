@@ -52,6 +52,25 @@ contract GasHungryDomainReceiver is IDomainMessageReceiver {
     }
 }
 
+contract SilentRevertingDomainReceiver is IDomainMessageReceiver {
+    bool public exhaustGas;
+
+    function setExhaustGas(bool exhaust) external {
+        exhaustGas = exhaust;
+    }
+
+    function onDomainMessage(uint64, address, bytes calldata) external view {
+        if (exhaustGas) {
+            assembly {
+                invalid()
+            }
+        }
+        assembly {
+            revert(0, 0)
+        }
+    }
+}
+
 contract DomainRelayTest is DomainTestBase {
     uint64 internal constant CHAIN_A = 7777;
     uint64 internal constant CHAIN_B = 8888;
@@ -108,7 +127,7 @@ contract DomainRelayTest is DomainTestBase {
         leaves[1] = bytes32(uint256(42));
         bytes32 root = MerkleTreeLib.root(leaves);
         _anchor(CHAIN_A, root);
-        vm.expectRevert(DomainHub.MessageAlreadyRelayed.selector);
+        vm.expectRevert(IDomainHub.MessageAlreadyRelayed.selector);
         hub.relayDomainMessage(message, root, MerkleTreeLib.getProof(leaves, 0));
         assertEq(receiver.calls(), 1);
     }
@@ -131,10 +150,10 @@ contract DomainRelayTest is DomainTestBase {
         MessageLib.DomainMessage memory message = _message(0);
         message.sourceChainId = CHAIN_B;
         _anchor(CHAIN_A, _hash(message));
-        vm.expectRevert(DomainHub.UnknownAnchor.selector);
+        vm.expectRevert(IDomainHub.UnknownAnchor.selector);
         _relay(message);
         message.sourceChainId = 9999;
-        vm.expectRevert(DomainHub.SourceNotRegistered.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
         _relay(message);
         assertEq(receiver.calls(), 0);
     }
@@ -162,9 +181,17 @@ contract DomainRelayTest is DomainTestBase {
         assertFalse(_relay(message));
         assertTrue(hub.relayedDomainMessages(CHAIN_A, hash));
         assertTrue(hub.failedDomainMessages(CHAIN_A, hash));
-        vm.expectRevert(DomainHub.MessageAlreadyRelayed.selector);
+        vm.expectRevert(IDomainHub.MessageAlreadyRelayed.selector);
         _relay(message);
-        vm.expectRevert(DomainHub.RetryFailed.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainHub.WrappedError.selector,
+                address(receiver),
+                IDomainMessageReceiver.onDomainMessage.selector,
+                abi.encodeWithSignature("Error(string)", "receiver failure"),
+                abi.encodeWithSelector(IDomainHub.RetryFailed.selector)
+            )
+        );
         hub.retryDomainMessage(message);
         assertTrue(hub.failedDomainMessages(CHAIN_A, hash));
         receiver.setFailure(false);
@@ -174,27 +201,53 @@ contract DomainRelayTest is DomainTestBase {
         hub.retryDomainMessage(message);
         assertEq(receiver.calls(), 1);
         assertFalse(hub.failedDomainMessages(CHAIN_A, hash));
-        vm.expectRevert(DomainHub.NotFailedMessage.selector);
+        vm.expectRevert(IDomainHub.NotFailedMessage.selector);
         hub.retryDomainMessage(message);
+    }
+
+    function test_retryWrapsEmptyRevertAndOutOfGasUnderErc7751() public {
+        SilentRevertingDomainReceiver silent = new SilentRevertingDomainReceiver();
+        MessageLib.DomainMessage memory message = MessageLib.DomainMessage(
+            CHAIN_A, uint64(block.chainid), sender, address(silent), 0, TEST_SALT, hex"123456"
+        );
+        bytes32 hash = _hash(message);
+        _anchor(CHAIN_A, hash);
+        assertFalse(_relay(message));
+
+        bytes memory expected = abi.encodeWithSelector(
+            IDomainHub.WrappedError.selector,
+            address(silent),
+            IDomainMessageReceiver.onDomainMessage.selector,
+            bytes(""),
+            abi.encodeWithSelector(IDomainHub.RetryFailed.selector)
+        );
+        vm.expectRevert(expected);
+        hub.retryDomainMessage(message);
+        assertTrue(hub.failedDomainMessages(CHAIN_A, hash));
+
+        silent.setExhaustGas(true);
+        vm.expectRevert(expected);
+        hub.retryDomainMessage{gas: 1_000_000}(message);
+        assertTrue(hub.failedDomainMessages(CHAIN_A, hash));
     }
 
     function test_retryRequiresExactAuthenticatedMessageAndDomain() public {
         MessageLib.DomainMessage memory message = _message(0);
-        vm.expectRevert(DomainHub.NotFailedMessage.selector);
+        vm.expectRevert(IDomainHub.NotFailedMessage.selector);
         hub.retryDomainMessage(message);
         _anchor(CHAIN_A, _hash(message));
         receiver.setFailure(true);
         assertFalse(_relay(message));
         message.salt = bytes32(0);
-        vm.expectRevert(DomainHub.NotFailedMessage.selector);
+        vm.expectRevert(IDomainHub.NotFailedMessage.selector);
         hub.retryDomainMessage(message);
         message.salt = TEST_SALT;
         message.sourceChainId = CHAIN_B;
-        vm.expectRevert(DomainHub.NotFailedMessage.selector);
+        vm.expectRevert(IDomainHub.NotFailedMessage.selector);
         hub.retryDomainMessage(message);
         message.sourceChainId = CHAIN_A;
         message.data = hex"ffff";
-        vm.expectRevert(DomainHub.NotFailedMessage.selector);
+        vm.expectRevert(IDomainHub.NotFailedMessage.selector);
         hub.retryDomainMessage(message);
     }
 
@@ -228,9 +281,9 @@ contract DomainRelayTest is DomainTestBase {
         assertTrue(_relay(message));
         assertTrue(hub.relayedDomainMessages(CHAIN_A, hash));
         assertFalse(hub.failedDomainMessages(CHAIN_A, hash));
-        vm.expectRevert(DomainHub.MessageAlreadyRelayed.selector);
+        vm.expectRevert(IDomainHub.MessageAlreadyRelayed.selector);
         _relay(message);
-        vm.expectRevert(DomainHub.NotFailedMessage.selector);
+        vm.expectRevert(IDomainHub.NotFailedMessage.selector);
         hub.retryDomainMessage(message);
     }
 
