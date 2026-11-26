@@ -105,8 +105,9 @@ contract L1BridgeTest is DomainTestBase {
     }
 
     function test_bridge_rejectsUnderpaidDeliveryBeforeLockingTokens() public {
+        uint256 minFee = hub.minDeliveryFee(MessageLib.encodeTransfer(bob, address(token), 100 ether).length);
         vm.prank(alice);
-        vm.expectRevert(DomainHub.DeliveryFeeTooLow.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minFee));
         bridge.bridgeToDomain(bob, address(token), 100 ether);
         assertEq(token.balanceOf(address(bridge)), 0);
         assertEq(token.balanceOf(alice), 1000 ether);
@@ -332,7 +333,7 @@ contract L1BridgeTest is DomainTestBase {
         hub.retryDomainMessage(message);
         assertFalse(hub.failedDomainMessages(CHAIN_ID, messageHash));
         assertEq(token.balanceOf(bob), 40 ether);
-        vm.expectRevert(DomainHub.NotFailedMessage.selector);
+        vm.expectRevert(IDomainHub.NotFailedMessage.selector);
         hub.retryDomainMessage(message);
     }
 
