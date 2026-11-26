@@ -9,6 +9,8 @@ import {DomainTestBase} from "../helpers/DomainTestBase.sol";
 import {DomainAccessRules} from "../../src/access/DomainAccessRules.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
+import {IDomainSpoke} from "../../src/interfaces/IDomain.sol";
+import {IDomainAccessControl} from "../../src/interfaces/IDomainAccessControl.sol";
 
 /// forge-config: default.isolate = false
 contract DomainBridgeTest is DomainTestBase {
@@ -183,9 +185,9 @@ contract DomainBridgeTest is DomainTestBase {
         bytes memory query = abi.encodeCall(IERC20.balanceOf, (bob));
 
         vm.startPrank(bob);
-        vm.expectRevert(DomainSpoke.NotPolicyOwner.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, bob));
         spoke.setAccessPolicy(address(token), address(rules));
-        vm.expectRevert(DomainSpoke.NotPolicyOwner.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, bob));
         spoke.setLogReader(address(token), bob, true);
         vm.expectRevert(DomainAccessRules.NotPolicyOwner.selector);
         rules.setAccessControl(address(token), IERC20.balanceOf.selector, DomainAccessRules.AccessMode.Open, 0);
@@ -287,7 +289,7 @@ contract DomainBridgeTest is DomainTestBase {
     function test_bridgeToL1_zeroSaltDoesNotBurn() public {
         BridgedERC20 token = _depositedToken();
         vm.prank(bob);
-        vm.expectRevert(DomainSpoke.ZeroSalt.selector);
+        vm.expectRevert(IDomainSpoke.ZeroSalt.selector);
         bridge.bridgeToL1(bob, L1_TOKEN, 40 ether, bytes32(0));
         assertEq(token.balanceOf(bob), 100 ether);
         assertEq(token.totalSupply(), 100 ether);

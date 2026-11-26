@@ -19,6 +19,12 @@ const HUB_SEQUENCING_ABI = parseAbi([
   "function sequenceToDomain(uint64 domainChainId, bytes rlpTx) payable",
   "function encryptionPubKeys(uint64 domainChainId) view returns (bytes)",
   "event DomainTransactionSequenced(uint64 indexed domainChainId, bytes rlpTx, uint256 fee)",
+  "error DomainNotRegistered(uint64 domainChainId)",
+  "error SequencingFeeTooLow(uint256 minFee)",
+  "error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit)",
+  "error DomainBlockSizeLimitExceeded(uint256 words, uint256 limit)",
+  "error InputQueueFull(uint256 wordsNeeded, uint256 wordsAvailable)",
+  "error TooManyUnattestedPeriods(uint64 period, uint64 firstPeriod, uint8 maxUnattestedPeriods)",
 ]);
 
 /**

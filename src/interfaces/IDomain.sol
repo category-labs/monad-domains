@@ -86,6 +86,97 @@ interface IDomainHub {
         uint256 fee
     );
 
+    /// @notice The domain chain id matches the L1 chain id.
+    error L1ChainIdNotAllowed();
+    /// @notice The callback target address is zero.
+    error ZeroTarget();
+    /// @notice The hub already has a domain with this chain id.
+    error DomainAlreadyRegistered();
+    /// @notice The quorum is zero.
+    error ZeroQuorum();
+    /// @notice The quorum exceeds the number of validators.
+    error QuorumExceedsValidators();
+    /// @notice The quorum must exceed half the number of validators.
+    error QuorumNotMajority();
+    /// @notice The fee recipient address is zero.
+    error ZeroFeeRecipient();
+    /// @notice The checkpoint interval is zero.
+    error ZeroCheckpointInterval();
+    /// @notice The maximum number of unattested periods must be between 1 and `limit`.
+    error InvalidMaxUnattestedPeriods(uint8 limit);
+    /// @notice The encryption public key must be 32 nonzero bytes.
+    error InvalidEncryptionPubKey();
+    /// @notice The validator set contains the zero address.
+    error ZeroValidator();
+    /// @notice The validator set lists `validator` twice.
+    error DuplicateValidator(address validator);
+    /// @notice `domainChainId` is not a registered domain.
+    error DomainNotRegistered(uint64 domainChainId);
+    /// @notice The submitted block must follow `latestBlockNumber`, the last attested height.
+    error StaleBlockNumber(uint64 latestBlockNumber);
+    /// @notice The submitted block must precede `currentBlockNumber`, the current L1 block.
+    error BlockNumberNotInPast(uint256 currentBlockNumber);
+    /// @notice The submitted block number must be a multiple of `checkpointInterval`.
+    error BlockNumberOffSchedule(uint64 checkpointInterval);
+    /// @notice `signer`, recovered from the signature, is not one of the domain's validators.
+    error NotValidator(address signer);
+    /// @notice `signer` has already signed this transition.
+    error AlreadyVoted(address signer);
+    /// @notice The message's source and destination chains are the same.
+    error SameDomain();
+    /// @notice A message to another domain has a nonzero `from`: its sender travels inside the
+    /// ciphertext.
+    error EncryptedMessageWithSender();
+    /// @notice A message to another domain has a nonzero `to`: its target travels inside the
+    /// ciphertext.
+    error EncryptedMessageWithTarget();
+    /// @notice A message to another domain has a nonzero salt: its ciphertext already hides the
+    /// content.
+    error EncryptedMessageWithSalt();
+    /// @notice The message has already been relayed.
+    error MessageAlreadyRelayed();
+    /// @notice The source domain's validators never attested this anchor.
+    error UnknownAnchor();
+    /// @notice The proof does not place the message under the anchor.
+    error InvalidProof();
+    /// @notice A message to the L1 was relayed with value attached.
+    error UnexpectedL1CallbackFee();
+    /// @notice The message is bound for another domain and must be retried on its spoke, not on
+    /// the hub.
+    error RetryOnDestinationDomain();
+    /// @notice The message is not marked as failed, so it cannot be retried.
+    error NotFailedMessage();
+    /// @notice The retried callback reverted; the message stays retryable. Passed as the `details`
+    /// of ERC-7751's `WrappedError`.
+    error RetryFailed();
+    /// @notice ERC-7751's wrapper for a failed call: calling `selector` on `target` reverted with
+    /// `reason`, and `details` holds this contract's own error.
+    error WrappedError(address target, bytes4 selector, bytes reason, bytes details);
+    /// @notice `domainChainId` has no encryption public key registered at the hub.
+    error NoEncryptionPubKey(uint64 domainChainId);
+    /// @notice The input would take the domain's L1-block gas sold to `gasSold`, above `limit`
+    /// (`DOMAIN_BLOCK_GAS_LIMIT`).
+    error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit);
+    /// @notice The input would take the domain's L1-block queue usage to `words` words, above
+    /// `limit` (`DOMAIN_BLOCK_WORD_LIMIT`).
+    error DomainBlockSizeLimitExceeded(uint256 words, uint256 limit);
+    /// @notice `recipient` did not accept the withdrawn `amount` of fees.
+    error FeeTransferFailed(address recipient, uint256 amount);
+    /// @notice Delivery requires at least `minFee` for this payload.
+    error DeliveryFeeTooLow(uint256 minFee);
+    /// @notice Sequencing requires at least `minFee` for this payload.
+    error SequencingFeeTooLow(uint256 minFee);
+    /// @notice The domain's input queue has `wordsAvailable` free words left, below the
+    /// `wordsNeeded` words the next queue entry requires (2 for a block entry, or 1 plus payload
+    /// chunks for an input).
+    error InputQueueFull(uint256 wordsNeeded, uint256 wordsAvailable);
+    /// @notice The requested range extends past the queue's `capacity` words.
+    error InputQueueBadIndex(uint256 capacity);
+    /// @notice Opening `period` would span `maxUnattestedPeriods` or more periods past
+    /// `firstPeriod`, the oldest unattested one: the domain takes no inputs until its validators
+    /// attest.
+    error TooManyUnattestedPeriods(uint64 period, uint64 firstPeriod, uint8 maxUnattestedPeriods);
+
     // --- Registration ---
 
     /// @notice Price of one unit of domain gas in wei. The value attached to a sequencing or
@@ -212,8 +303,9 @@ interface IDomainHub {
         returns (bool success);
 
     /// @notice Permissionlessly retries an authenticated failed L1 callback with the caller's
-    /// gas. A failed retry reverts, preserving the failed mark. Forwarded messages retry on
-    /// their destination spoke using retryL1Message with the shared delivery envelope.
+    /// gas. A failed retry reverts with `WrappedError` (carrying `RetryFailed` as `details`),
+    /// preserving the failed mark. Forwarded messages retry on their destination spoke using
+    /// `retryL1Message` with the shared delivery envelope.
     function retryDomainMessage(MessageLib.DomainMessage calldata message) external;
 
     /// @notice True once an authenticated message has been attempted on L1 or queued to a domain.
@@ -303,6 +395,31 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
         bool success
     );
 
+    /// @notice The message's source and destination chains are the same.
+    error SameDomain();
+    /// @notice The delivery nonce is below `nextNonce`, the minimum the spoke accepts.
+    error OutOfOrderNonce(uint256 nextNonce);
+    /// @notice The message is not marked as failed, so it cannot be retried.
+    error NotFailedMessage();
+    /// @notice The retried delivery failed again; the message stays retryable. When the target
+    /// reverts, the retry throws ERC-7751's `WrappedError` carrying this error as `details`; when
+    /// the target has no code, the retry throws this error alone.
+    error RetryFailed();
+    /// @notice ERC-7751's wrapper for a failed call: calling `selector` on `target` reverted with
+    /// `reason`, and `details` holds this contract's own error.
+    error WrappedError(address target, bytes4 selector, bytes reason, bytes details);
+    /// @notice Remaining gas before calling the target is below `DELIVERY_GAS_RESERVE`.
+    error InsufficientDeliveryGas();
+    /// @notice `sendDomainMessage` was given a zero salt for a message to the L1.
+    error ZeroSalt();
+    /// @notice This spoke holds no encryption public key for `domainChainId`.
+    error NoEncryptionPubKey(uint64 domainChainId);
+    /// @notice The encryption precompile's result is no longer than the plaintext, so it is not a
+    /// ciphertext.
+    error InvalidCiphertext();
+    /// @notice Only the hub on the L1 may send a message to the spoke itself.
+    error NotFromHub();
+
     // --- Deployment binding ---
 
     /// @notice Chain id of the domain this spoke serves.
@@ -323,6 +440,10 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
 
     // --- Delivery of L1 messages (protocol system transactions) ---
 
+    /// @notice Gas kept back from a delivery's target call so the spoke can still record a
+    /// failed delivery for retry after the target exhausts everything it was given.
+    function DELIVERY_GAS_RESERVE() external view returns (uint256);
+
     /// @notice Delivers one message the hub recorded for this domain. Callable ONLY from the
     /// protocol's system transactions, which the client derives with the gas limit the recorded
     /// fee bought: from `L1MessageRecorded` events as recorded, and from
@@ -336,7 +457,9 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     /// marked failed instead of reverting.
     function relayL1Message(uint64 sourceChainId, address from, address to, bytes calldata data, uint256 nonce) external;
 
-    /// @notice Permissionlessly re-executes a failed delivery with the caller's gas.
+    /// @notice Permissionlessly re-executes a failed delivery with the caller's gas. A failed retry
+    /// reverts with `WrappedError` (carrying `RetryFailed` as `details`), or with `RetryFailed`
+    /// alone when the target has no code, leaving the delivery retryable.
     function retryL1Message(MessageLib.Message calldata message) external;
 
     /// @notice Minimum nonce the next delivered L1 -> domain message may carry.

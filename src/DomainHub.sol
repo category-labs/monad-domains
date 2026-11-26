@@ -19,43 +19,7 @@ import {InputQueue} from "./libraries/InputQueue.sol";
 /// @dev An upgrade must keep the storage layout and only append to it. What the constructor
 /// sets (the EIP-712 name and version, the slot number probe) belongs to the implementation.
 contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
-    error L1ChainIdNotAllowed();
-    error DomainAlreadyRegistered();
-    error ZeroQuorum();
-    error QuorumExceedsValidators();
-    error QuorumNotMajority();
-    error ZeroFeeRecipient();
-    error ZeroCheckpointInterval();
-    error InvalidMaxUnattestedPeriods();
-    error InvalidEncryptionPubKey();
-    error ZeroValidator();
-    error DuplicateValidator();
-    error DomainNotRegistered();
-    error StaleBlockNumber();
-    error BlockNumberNotInPast();
-    error BlockNumberOffSchedule();
-    error NotValidator();
-    error AlreadyVoted();
-    error SameDomain();
-    error SourceNotRegistered();
-    error ZeroTarget();
-    error EncryptedMessageWithSender();
-    error EncryptedMessageWithTarget();
-    error EncryptedMessageWithSalt();
-    error MessageAlreadyRelayed();
-    error UnknownAnchor();
-    error InvalidProof();
-    error DestinationNotRegistered();
-    error UnexpectedL1CallbackFee();
-    error RetryOnDestinationDomain();
-    error NotFailedMessage();
-    error RetryFailed();
-    error DomainBlockGasLimitExceeded();
-    error DomainBlockSizeLimitExceeded();
-    error FeeTransferFailed();
-    error NoEncryptionPubKey();
-    error DeliveryFeeTooLow();
-    error SequencingFeeTooLow();
+    /// @notice The constructor could not deploy the slot number probe.
     error SlotNumberProbeNotDeployed();
 
     /// @notice EIP-712 type of the digest a validator signs to approve a state transition.
@@ -178,7 +142,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         if (feeRecipient == address(0)) revert ZeroFeeRecipient();
         if (checkpointInterval == 0) revert ZeroCheckpointInterval();
         if (maxUnattestedPeriods_ == 0 || maxUnattestedPeriods_ > InputQueue.MAX_PERIODS) {
-            revert InvalidMaxUnattestedPeriods();
+            revert InvalidMaxUnattestedPeriods(InputQueue.MAX_PERIODS);
         }
         // All zero is not a usable X25519 public key.
         if (encryptionPubKey.length != ENCRYPTION_PUB_KEY_LENGTH || bytes32(encryptionPubKey) == 0) {
@@ -204,7 +168,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         for (uint256 i = 0; i < validators.length; i++) {
             address validator = validators[i];
             if (validator == address(0)) revert ZeroValidator();
-            if (config.isValidator[validator]) revert DuplicateValidator();
+            if (config.isValidator[validator]) revert DuplicateValidator(validator);
             config.isValidator[validator] = true;
             config.validators.push(validator);
         }
@@ -280,15 +244,20 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     ) external {
         DomainConfig storage config = _configs[domainChainId];
         uint64 checkpointInterval = config.checkpointInterval;
-        if (checkpointInterval == 0) revert DomainNotRegistered();
-        if (domainBlockNumber <= domainBlockNumbers[domainChainId]) revert StaleBlockNumber();
-        if (domainBlockNumber >= block.number) revert BlockNumberNotInPast();
-        if (domainBlockNumber % checkpointInterval != 0) revert BlockNumberOffSchedule();
+        if (checkpointInterval == 0) revert DomainNotRegistered(domainChainId);
+        {
+            uint64 latestBlockNumber = domainBlockNumbers[domainChainId];
+            if (domainBlockNumber <= latestBlockNumber) revert StaleBlockNumber(latestBlockNumber);
+        }
+        if (domainBlockNumber >= block.number) revert BlockNumberNotInPast(block.number);
+        if (domainBlockNumber % checkpointInterval != 0) {
+            revert BlockNumberOffSchedule(checkpointInterval);
+        }
 
         bytes32 digest = stateTransitionDigest(domainChainId, domainBlockNumber, newBlockHash, domainAnchor);
         address signer = ECDSA.recoverCalldata(digest, signature);
-        if (!config.isValidator[signer]) revert NotValidator();
-        if (hasVotedFor[digest][signer]) revert AlreadyVoted();
+        if (!config.isValidator[signer]) revert NotValidator(signer);
+        if (hasVotedFor[digest][signer]) revert AlreadyVoted(signer);
 
         hasVotedFor[digest][signer] = true;
         uint256 votes = ++stateVotes[digest];
@@ -321,7 +290,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         returns (bool success)
     {
         if (message.sourceChainId == message.destinationChainId) revert SameDomain();
-        if (_queueConfig(message.sourceChainId) == 0) revert SourceNotRegistered();
+        if (_queueConfig(message.sourceChainId) == 0) revert DomainNotRegistered(message.sourceChainId);
         bool toL1 = message.destinationChainId == block.chainid;
         if (toL1) {
             if (message.to == address(0)) revert ZeroTarget();
@@ -339,8 +308,6 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         relayedDomainMessages[message.sourceChainId][messageHash] = true;
 
         if (!toL1) {
-            if (_queueConfig(message.destinationChainId) == 0) revert DestinationNotRegistered();
-            if (_configs[message.destinationChainId].encryptionPubKey.length == 0) revert NoEncryptionPubKey();
             uint256 deliveryNonce = _sendEncryptedMessage(
                 message.destinationChainId, message.sourceChainId, message.sourceNonce, message.data, msg.value
             );
@@ -368,7 +335,14 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             message.to,
             abi.encodeCall(IDomainMessageReceiver.onDomainMessage, (message.sourceChainId, message.from, message.data))
         );
-        if (!success) revert RetryFailed();
+        if (!success) {
+            revert WrappedError(
+                message.to,
+                IDomainMessageReceiver.onDomainMessage.selector,
+                LowLevelCall.returnData(),
+                abi.encodeWithSelector(RetryFailed.selector)
+            );
+        }
         emit DomainMessageRelayed(
             message.sourceChainId, messageHash, message.from, message.to, message.sourceNonce, true
         );
@@ -384,8 +358,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function sequenceToDomain(uint64 domainChainId, bytes calldata rlpTx) external payable {
         uint256 queue = InputQueue.base(domainChainId);
-        uint256 config = _registeredConfig(queue);
-        if (msg.value < minSequencingFee(rlpTx.length)) revert SequencingFeeTooLow();
+        uint256 config = _registeredConfig(domainChainId, queue);
+        uint256 minFee = minSequencingFee(rlpTx.length);
+        if (msg.value < minFee) revert SequencingFeeTooLow(minFee);
         _recordInput(queue, config, InputQueue.loadState(queue), InputQueue.TRANSACTION, msg.value, rlpTx);
         accruedFees[domainChainId] += msg.value;
         emit DomainTransactionSequenced(domainChainId, rlpTx, msg.value);
@@ -405,7 +380,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function sendEncryptionPubKey(uint64 domainChainId, address spoke, uint64 keyChainId) external payable {
         bytes memory encryptionPubKey = _configs[keyChainId].encryptionPubKey;
-        if (encryptionPubKey.length == 0) revert NoEncryptionPubKey();
+        if (encryptionPubKey.length == 0) revert NoEncryptionPubKey(keyChainId);
         // The hub itself is the sender, which is how the spoke recognizes a key message.
         _sendL1Message(
             domainChainId,
@@ -429,8 +404,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 fee
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
-        uint256 config = _registeredConfig(queue);
-        if (fee < minDeliveryFee(data.length)) revert DeliveryFeeTooLow();
+        uint256 config = _registeredConfig(domainChainId, queue);
+        {
+            uint256 minFee = minDeliveryFee(data.length);
+            if (fee < minFee) revert DeliveryFeeTooLow(minFee);
+        }
         InputQueue.State memory state = InputQueue.loadState(queue);
         nonce = state.messageCount++;
         _recordInput(
@@ -457,8 +435,12 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 fee
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
-        uint256 config = _registeredConfig(queue);
-        if (fee < minDeliveryFee(ciphertext.length)) revert DeliveryFeeTooLow();
+        uint256 config = _registeredConfig(domainChainId, queue);
+        if (_configs[domainChainId].encryptionPubKey.length == 0) revert NoEncryptionPubKey(domainChainId);
+        {
+            uint256 minFee = minDeliveryFee(ciphertext.length);
+            if (fee < minFee) revert DeliveryFeeTooLow(minFee);
+        }
         InputQueue.State memory state = InputQueue.loadState(queue);
         nonce = state.messageCount++;
         _recordInput(
@@ -481,10 +463,10 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     // Input queue
     // ---------------------------------------------------------------------
 
-    /// @dev The config word of `queue`'s domain, which must be registered.
-    function _registeredConfig(uint256 queue) internal view returns (uint256 config) {
+    /// @dev The config word of `queue`, the queue of `domainChainId`, which must be registered.
+    function _registeredConfig(uint64 domainChainId, uint256 queue) internal view returns (uint256 config) {
         config = InputQueue.load(queue, InputQueue.CONFIG);
-        if (config == 0) revert DomainNotRegistered();
+        if (config == 0) revert DomainNotRegistered(domainChainId);
     }
 
     /// @dev Records one input in the domain's queue and counts its gas and its words against the
@@ -509,9 +491,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             inputWords = 0;
         }
         gasSold += fee / DOMAIN_GAS_PRICE;
-        if (gasSold > DOMAIN_BLOCK_GAS_LIMIT) revert DomainBlockGasLimitExceeded();
+        if (gasSold > DOMAIN_BLOCK_GAS_LIMIT) revert DomainBlockGasLimitExceeded(gasSold, DOMAIN_BLOCK_GAS_LIMIT);
         inputWords += InputQueue.inputWords(payload.length);
-        if (inputWords > DOMAIN_BLOCK_WORD_LIMIT) revert DomainBlockSizeLimitExceeded();
+        if (inputWords > DOMAIN_BLOCK_WORD_LIMIT) {
+            revert DomainBlockSizeLimitExceeded(inputWords, DOMAIN_BLOCK_WORD_LIMIT);
+        }
         InputQueue.store(queue, InputQueue.LATEST, (gasSold << 192) | (inputWords << 128) | uint128(latest));
 
         // The gas limit above keeps `fee` far below the 88 bits a header holds.
@@ -561,7 +545,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function primeInputQueue(uint64 domainChainId, uint256 from, uint256 count) external {
         uint256 queue = InputQueue.base(domainChainId);
-        _registeredConfig(queue);
+        _registeredConfig(domainChainId, queue);
         InputQueue.prime(queue, from, count);
     }
 
@@ -572,11 +556,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     function withdrawFees(uint64 domainChainId) external {
         address recipient = _configs[domainChainId].feeRecipient;
         // Registration rejects a zero fee recipient.
-        if (recipient == address(0)) revert DomainNotRegistered();
+        if (recipient == address(0)) revert DomainNotRegistered(domainChainId);
         uint256 amount = accruedFees[domainChainId];
         accruedFees[domainChainId] = 0;
         (bool success,) = recipient.call{value: amount}("");
-        if (!success) revert FeeTransferFailed();
+        if (!success) revert FeeTransferFailed(recipient, amount);
         emit FeesWithdrawn(domainChainId, recipient, amount);
     }
 }
