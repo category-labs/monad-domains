@@ -310,7 +310,13 @@ contract InputGasTest is DomainTestBase {
     /// @dev A signature that does not reach quorum yet.
     function test_gas_attestation_vote() public pagePriced {
         hub.registerDomain(
-            8888, _addresses(_keys(KEY, KEY_2)), 2, feeRecipient, "", CHECKPOINT_INTERVAL, MAX_UNATTESTED_PERIODS
+            8888,
+            _addresses(_keys(KEY, KEY_2)),
+            2,
+            feeRecipient,
+            _encryptionPubKey(8888),
+            CHECKPOINT_INTERVAL,
+            MAX_UNATTESTED_PERIODS
         );
         // An earlier transition, so the measured vote rewrites slots rather than creating them.
         _attest(hub, 8888, 1_000, bytes32(uint256(1)), bytes32(0), _keys(KEY, KEY_2));
