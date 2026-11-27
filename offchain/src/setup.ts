@@ -4,8 +4,11 @@ import {
   encodeDeployData,
   encodeFunctionData,
   getContractAddress,
+  hexToBigInt,
   http,
   isAddress,
+  isHex,
+  size,
   zeroAddress,
   type Address,
   type Hex,
@@ -119,6 +122,14 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     throw new Error("setup: quorum must be a majority of the validators (2 * quorum > validators.length)");
   }
   if (checkpointInterval <= 0n) throw new Error("setup: checkpointInterval must be positive");
+  if (
+    !encryptionPubKey ||
+    !isHex(encryptionPubKey) ||
+    size(encryptionPubKey) !== 32 ||
+    hexToBigInt(encryptionPubKey) === 0n
+  ) {
+    throw new Error("setup: encryptionPubKey must be a 32-byte X25519 public key, not all zero");
+  }
   if (!Number.isInteger(maxUnattestedPeriods) || maxUnattestedPeriods < 1 || maxUnattestedPeriods > 50) {
     throw new Error("setup: maxUnattestedPeriods must be in [1, 50]");
   }
