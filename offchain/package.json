@@ -7,6 +7,8 @@
   "main": "src/index.ts",
   "scripts": {
     "test": "tsx --test test/*.test.ts",
+    "format": "biome format --write src test e2e",
+    "format:check": "biome format src test e2e",
     "lint": "biome lint --error-on-warnings src test e2e",
     "typecheck": "tsc --noEmit",
     "setup": "tsx src/setup-cli.ts",
