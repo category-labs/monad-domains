@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Address, type Hex, type PublicClient } from "viem";
+import type { Address, PublicClient } from "viem";
 import { hashDomainMessage, type DomainMessage } from "../src/message.js";
 import { domainMessageDeliveryStatus } from "../src/prover.js";
 
