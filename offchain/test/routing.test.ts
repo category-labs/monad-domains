@@ -2,25 +2,46 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zeroAddress, zeroHash, type Address, type Hex, type PublicClient } from "viem";
 import {
-  decodeDomainMessage, decodePlaintext, encodeDomainMessage, encodePlaintext, hashMessage, hashDomainMessage,
-  domainDeliveryEnvelope, type DomainMessage,
+  decodeDomainMessage,
+  decodePlaintext,
+  encodeDomainMessage,
+  encodePlaintext,
+  hashMessage,
+  hashDomainMessage,
+  domainDeliveryEnvelope,
+  type DomainMessage,
 } from "../src/message.js";
 import {
-  fetchBatches, fetchDomainBatch, fetchDomainMessages, findBatchForNonce, proveMessage, routedMessageDeliveryStatus,
+  fetchBatches,
+  fetchDomainBatch,
+  fetchDomainMessages,
+  findBatchForNonce,
+  proveMessage,
+  routedMessageDeliveryStatus,
 } from "../src/prover.js";
 import { verify, root } from "../src/merkle.js";
 
-const addr = (n: number) => `0x${n.toString(16).padStart(40,"0")}` as Address;
+const addr = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 const context = { l1ChainId: 1n, hub: addr(1) };
 const spoke = addr(2);
 const routed: DomainMessage = {
-  sourceChainId: 7777n, destinationChainId: 8888n,
-  from: zeroAddress, to: zeroAddress, sourceNonce: 9n, salt: zeroHash, data: "0x04c0ffee",
+  sourceChainId: 7777n,
+  destinationChainId: 8888n,
+  from: zeroAddress,
+  to: zeroAddress,
+  sourceNonce: 9n,
+  salt: zeroHash,
+  data: "0x04c0ffee",
 };
 const plaintext = { from: addr(3), to: addr(4), data: "0x1234" as Hex };
 const legacy: DomainMessage = {
-  sourceChainId: 7777n, destinationChainId: 1n,
-  from: addr(3), to: addr(4), sourceNonce: 8n, salt: `0x${"02".repeat(32)}`, data: "0xabcd",
+  sourceChainId: 7777n,
+  destinationChainId: 1n,
+  from: addr(3),
+  to: addr(4),
+  sourceNonce: 8n,
+  salt: `0x${"02".repeat(32)}`,
+  data: "0xabcd",
 };
 const routeId = hashDomainMessage(routed, context);
 const legacyId = hashDomainMessage(legacy, context);
@@ -44,17 +65,24 @@ test("routed envelope round-trips and rejects non-canonical encodings", () => {
 test("message IDs commit to every field and deployment context", () => {
   for (const message of [
     { ...routed, sourceChainId: 7778n },
-    { ...routed, destinationChainId: 8889n }, { ...routed, from: addr(5) },
-    { ...routed, to: addr(5) }, { ...routed, sourceNonce: 10n }, { ...routed, data: "0x04c0ffef" as Hex },
+    { ...routed, destinationChainId: 8889n },
+    { ...routed, from: addr(5) },
+    { ...routed, to: addr(5) },
+    { ...routed, sourceNonce: 10n },
+    { ...routed, data: "0x04c0ffef" as Hex },
     { ...routed, salt: `0x${"01".repeat(32)}` as Hex },
-  ]) assert.notEqual(hashDomainMessage(message, context), routeId);
+  ])
+    assert.notEqual(hashDomainMessage(message, context), routeId);
   assert.notEqual(hashDomainMessage(routed, { ...context, l1ChainId: 2n }), routeId);
   assert.notEqual(hashDomainMessage(routed, { ...context, hub: addr(5) }), routeId);
 });
 
 test("mixed batches prove withdrawals and native messages against the same complete anchor", async () => {
   const batch = await fetchDomainMessages(clientWithLogs(), { fromBlock: 10n, toBlock: 10n }, spoke, context);
-  assert.deepEqual(batch.map(m => m.messageHash), [legacyId, routeId]);
+  assert.deepEqual(
+    batch.map((m) => m.messageHash),
+    [legacyId, routeId],
+  );
   const withdrawal = proveMessage(batch, legacyId);
   const route = proveMessage(batch, routeId);
   assert.equal(withdrawal.message.destinationChainId, 1n);
@@ -66,13 +94,24 @@ test("mixed batches prove withdrawals and native messages against the same compl
 });
 
 test("indexer rejects altered preimages or the wrong deployment context", async () => {
-  const corrupt = { ...logs.routed, args: { ...logs.routed.args, message: encodeDomainMessage({ ...routed, sourceNonce: 10n }) } };
-  await assert.rejects(fetchDomainMessages(clientWithLogs(corrupt), { fromBlock: 10n, toBlock: 10n }, spoke, context), /mismatch/);
-  await assert.rejects(fetchDomainMessages(clientWithLogs(), { fromBlock: 10n, toBlock: 10n }, spoke, { ...context, l1ChainId: 2n }), /mismatch/);
+  const corrupt = {
+    ...logs.routed,
+    args: { ...logs.routed.args, message: encodeDomainMessage({ ...routed, sourceNonce: 10n }) },
+  };
+  await assert.rejects(
+    fetchDomainMessages(clientWithLogs(corrupt), { fromBlock: 10n, toBlock: 10n }, spoke, context),
+    /mismatch/,
+  );
+  await assert.rejects(
+    fetchDomainMessages(clientWithLogs(), { fromBlock: 10n, toBlock: 10n }, spoke, { ...context, l1ChainId: 2n }),
+    /mismatch/,
+  );
 });
 
 for (const [success, expected] of [
-  [undefined, "pending"], [false, "failed"], [true, "delivered"],
+  [undefined, "pending"],
+  [false, "failed"],
+  [true, "delivered"],
 ] as const) {
   test(`routed delivery status ${expected} queries destination events by delivery hash`, async () => {
     const queries: Record<string, unknown>[] = [];
@@ -109,7 +148,11 @@ test("plaintext encoding round-trips the sender, target and payload", () => {
 
 test("a forwarded envelope delivers as its plaintext", () => {
   assert.deepEqual(domainDeliveryEnvelope(routed, 3n, plaintext), {
-    sourceChainId: routed.sourceChainId, from: plaintext.from, to: plaintext.to, data: plaintext.data, nonce: 3n,
+    sourceChainId: routed.sourceChainId,
+    from: plaintext.from,
+    to: plaintext.to,
+    data: plaintext.data,
+    nonce: 3n,
   });
 });
 
@@ -119,7 +162,15 @@ test("a forwarded envelope delivers as its plaintext", () => {
 
 const batchContext = { l1ChainId: 1n, hub: addr(1) };
 // Attested at L1 height 30 after one at 20; on the domain's own chain the batch is block 10 alone.
-const batch = { stateNonce: 4n, fromNonce: 8n, toNonce: 10n, fromBlock: 20n, toBlock: 30n, firstDomainBlock: 10n, lastDomainBlock: 10n };
+const batch = {
+  stateNonce: 4n,
+  fromNonce: 8n,
+  toNonce: 10n,
+  fromBlock: 20n,
+  toBlock: 30n,
+  firstDomainBlock: 10n,
+  lastDomainBlock: 10n,
+};
 
 function batchClient(stateIds: Hex[] = [legacyId, routeId]): PublicClient {
   const calls: Record<string, unknown>[] = [];
@@ -143,7 +194,10 @@ function batchClient(stateIds: Hex[] = [legacyId, routeId]): PublicClient {
 test("fetchDomainBatch returns the attested nonce range in order and cross-checks the spoke's ids", async () => {
   const client = batchClient();
   const messages = await fetchDomainBatch(client, spoke, batch, batchContext);
-  assert.deepEqual(messages.map((m) => m.message.sourceNonce), [8n, 9n]);
+  assert.deepEqual(
+    messages.map((m) => m.message.sourceNonce),
+    [8n, 9n],
+  );
   const { anchor, proof } = proveMessage(messages, routeId);
   assert.equal(anchor, root([legacyId, routeId]));
   assert.ok(verify(proof, anchor, routeId));
@@ -154,8 +208,12 @@ test("fetchDomainBatch returns the attested nonce range in order and cross-check
   assert.equal(logQuery.fromBlock, 10n, "events are scanned in domain blocks, after the previous checkpoint");
   assert.equal(logQuery.toBlock, 10n);
   const idReads = calls.filter((c) => c.functionName === "domainMessageIds");
-  assert.deepEqual(idReads.map((c) => c.args), [[8n], [9n]]);
-  for (const read of idReads) assert.equal(read.blockNumber, 10n, "the spoke's ids are read at the batch's last domain block");
+  assert.deepEqual(
+    idReads.map((c) => c.args),
+    [[8n], [9n]],
+  );
+  for (const read of idReads)
+    assert.equal(read.blockNumber, 10n, "the spoke's ids are read at the batch's last domain block");
 });
 
 test("fetchDomainBatch scans wide ranges in chunks and honours a scan floor", async () => {
@@ -164,7 +222,11 @@ test("fetchDomainBatch scans wide ranges in chunks and honours a scan floor", as
   const ranges = (client as unknown as { calls: Record<string, unknown>[] }).calls
     .filter((c) => "event" in c)
     .map((c) => [c.fromBlock, c.toBlock]);
-  assert.deepEqual(ranges, [[1n, 4n], [5n, 8n], [9n, 10n]]);
+  assert.deepEqual(ranges, [
+    [1n, 4n],
+    [5n, 8n],
+    [9n, 10n],
+  ]);
 
   const floored = batchClient();
   await fetchDomainBatch(floored, spoke, { ...batch, firstDomainBlock: 0n }, batchContext, { scanFromBlock: 7n });
@@ -175,7 +237,10 @@ test("fetchDomainBatch scans wide ranges in chunks and honours a scan floor", as
 });
 
 test("fetchDomainBatch rejects a batch the spoke's state does not confirm", async () => {
-  await assert.rejects(fetchDomainBatch(batchClient([routeId, legacyId]), spoke, batch, batchContext), /differs from the spoke's stored id/);
+  await assert.rejects(
+    fetchDomainBatch(batchClient([routeId, legacyId]), spoke, batch, batchContext),
+    /differs from the spoke's stored id/,
+  );
   await assert.rejects(
     fetchDomainBatch(batchClient(), spoke, { ...batch, anchor: root([routeId]) }, batchContext),
     /differs from the attested anchor/,
@@ -196,8 +261,28 @@ test("findBatchForNonce pairs consecutive attestations with the spoke's counts a
   const anchorB = root([routeId]);
   const l1 = {
     getLogs: async () => [
-      { args: { domainChainId: 7777n, stateNonce: 1n, domainBlockNumber: 20n, newBlockHash: "0x" as Hex, domainAnchor: anchorB }, blockNumber: 21n, logIndex: 0 },
-      { args: { domainChainId: 7777n, stateNonce: 0n, domainBlockNumber: 10n, newBlockHash: "0x" as Hex, domainAnchor: anchorA }, blockNumber: 11n, logIndex: 0 },
+      {
+        args: {
+          domainChainId: 7777n,
+          stateNonce: 1n,
+          domainBlockNumber: 20n,
+          newBlockHash: "0x" as Hex,
+          domainAnchor: anchorB,
+        },
+        blockNumber: 21n,
+        logIndex: 0,
+      },
+      {
+        args: {
+          domainChainId: 7777n,
+          stateNonce: 0n,
+          domainBlockNumber: 10n,
+          newBlockHash: "0x" as Hex,
+          domainAnchor: anchorA,
+        },
+        blockNumber: 11n,
+        logIndex: 0,
+      },
     ],
     // The hub's latest domain block as of each attested L1 height: [l1BlockNumber, domainBlockNumber].
     readContract: async ({ functionName, blockNumber }: { functionName: string; blockNumber: bigint }) => {
@@ -212,12 +297,26 @@ test("findBatchForNonce pairs consecutive attestations with the spoke's counts a
   const range = { fromBlock: 0n, toBlock: 30n };
 
   assert.deepEqual(await findBatchForNonce(l1, domain, addr(1), spoke, 7777n, 8n, range), {
-    stateNonce: 0n, fromNonce: 0n, toNonce: 9n, fromBlock: 0n, toBlock: 10n,
-    firstDomainBlock: 0n, lastDomainBlock: 3n, anchor: anchorA, attestedInBlock: 11n,
+    stateNonce: 0n,
+    fromNonce: 0n,
+    toNonce: 9n,
+    fromBlock: 0n,
+    toBlock: 10n,
+    firstDomainBlock: 0n,
+    lastDomainBlock: 3n,
+    anchor: anchorA,
+    attestedInBlock: 11n,
   });
   assert.deepEqual(await findBatchForNonce(l1, domain, addr(1), spoke, 7777n, 9n, range), {
-    stateNonce: 1n, fromNonce: 9n, toNonce: 10n, fromBlock: 10n, toBlock: 20n,
-    firstDomainBlock: 4n, lastDomainBlock: 5n, anchor: anchorB, attestedInBlock: 21n,
+    stateNonce: 1n,
+    fromNonce: 9n,
+    toNonce: 10n,
+    fromBlock: 10n,
+    toBlock: 20n,
+    firstDomainBlock: 4n,
+    lastDomainBlock: 5n,
+    anchor: anchorB,
+    attestedInBlock: 21n,
   });
   assert.equal(await findBatchForNonce(l1, domain, addr(1), spoke, 7777n, 10n, range), null, "not attested yet");
 
@@ -230,7 +329,17 @@ test("findBatchForNonce pairs consecutive attestations with the spoke's counts a
 test("findBatchForNonce rejects a scan range that starts after the first attestation", async () => {
   const l1 = {
     getLogs: async () => [
-      { args: { domainChainId: 7777n, stateNonce: 2n, domainBlockNumber: 30n, newBlockHash: "0x" as Hex, domainAnchor: root([routeId]) }, blockNumber: 31n, logIndex: 0 },
+      {
+        args: {
+          domainChainId: 7777n,
+          stateNonce: 2n,
+          domainBlockNumber: 30n,
+          newBlockHash: "0x" as Hex,
+          domainAnchor: root([routeId]),
+        },
+        blockNumber: 31n,
+        logIndex: 0,
+      },
     ],
   } as unknown as PublicClient;
   const domain = { readContract: async () => 10n } as unknown as PublicClient;

@@ -6,8 +6,15 @@ import { domainMessageDeliveryStatus } from "../src/prover.js";
 
 const hub = "0x0000000000000000000000000000000000001234" as Address;
 const context = { l1ChainId: 1n, hub };
-const message: DomainMessage = { sourceChainId: 7777n, destinationChainId: 1n,
-  from: hub, to: hub, sourceNonce: 0n, salt: `0x${"01".repeat(32)}`, data: "0x" };
+const message: DomainMessage = {
+  sourceChainId: 7777n,
+  destinationChainId: 1n,
+  from: hub,
+  to: hub,
+  sourceNonce: 0n,
+  salt: `0x${"01".repeat(32)}`,
+  data: "0x",
+};
 const messageHash = hashDomainMessage(message, context);
 
 for (const [relayed, failed, expected] of [
@@ -35,7 +42,8 @@ for (const [relayed, failed, expected] of [
 }
 
 test("hub relay success means queued when destination is another domain", async () => {
-  const client = { getBlockNumber: async () => 42n,
+  const client = {
+    getBlockNumber: async () => 42n,
     readContract: async ({ functionName }: { functionName: string }) => functionName === "relayedDomainMessages",
   } as unknown as PublicClient;
   assert.equal(await domainMessageDeliveryStatus(client, { ...message, destinationChainId: 8888n }, context), "queued");

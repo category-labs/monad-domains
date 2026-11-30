@@ -39,12 +39,22 @@ export function generateMessageSalt(): Hex {
 }
 
 export function hashDomainMessage(message: DomainMessage, context: MessageContext): Hex {
-  return keccak256(encodeAbiParameters(
-    parseAbiParameters("uint256, address, uint64, uint64, address, address, uint256, bytes32, bytes32"),
-    [context.l1ChainId, context.hub,
-      message.sourceChainId, message.destinationChainId, message.from, message.to,
-      message.sourceNonce, message.salt, keccak256(message.data)],
-  ));
+  return keccak256(
+    encodeAbiParameters(
+      parseAbiParameters("uint256, address, uint64, uint64, address, address, uint256, bytes32, bytes32"),
+      [
+        context.l1ChainId,
+        context.hub,
+        message.sourceChainId,
+        message.destinationChainId,
+        message.from,
+        message.to,
+        message.sourceNonce,
+        message.salt,
+        keccak256(message.data),
+      ],
+    ),
+  );
 }
 
 export function encodeDomainMessage(message: DomainMessage): Hex {
@@ -96,9 +106,18 @@ export function decodeEncryptionPubKey(data: Hex): { domainChainId: bigint; encr
  * The delivery a forwarded envelope becomes on its destination, under the nonce the destination
  * queue assigned. The envelope is sealed, so the caller supplies the plaintext.
  */
-export function domainDeliveryEnvelope(message: DomainMessage, deliveryNonce: bigint, plaintext: MessagePlaintext): Message {
-  return { sourceChainId: message.sourceChainId, from: plaintext.from,
-    to: plaintext.to, data: plaintext.data, nonce: deliveryNonce };
+export function domainDeliveryEnvelope(
+  message: DomainMessage,
+  deliveryNonce: bigint,
+  plaintext: MessagePlaintext,
+): Message {
+  return {
+    sourceChainId: message.sourceChainId,
+    from: plaintext.from,
+    to: plaintext.to,
+    data: plaintext.data,
+    nonce: deliveryNonce,
+  };
 }
 
 /**

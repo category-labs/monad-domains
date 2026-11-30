@@ -70,10 +70,18 @@ export async function relayPending(config: RelayConfig, state: RelayState): Prom
 
   const toBlock = await l1.getBlockNumber({ cacheTime: 0 });
   const fromBlock = state.lastBatch?.attestedInBlock ?? config.scanFromBlock ?? 0n;
-  const batches = await fetchBatches(l1, domain, hub, spoke, domainChainId, { fromBlock, toBlock }, {
-    maxLogRange,
-    after: state.lastBatch,
-  });
+  const batches = await fetchBatches(
+    l1,
+    domain,
+    hub,
+    spoke,
+    domainChainId,
+    { fromBlock, toBlock },
+    {
+      maxLogRange,
+      after: state.lastBatch,
+    },
+  );
 
   const relayed: RelayedMessage[] = [];
   for (const batch of batches) {
@@ -88,7 +96,17 @@ export async function relayPending(config: RelayConfig, state: RelayState): Prom
       });
       if (alreadyRelayed) continue;
       const { anchor, proof } = proveMessage(messages, messageHash);
-      const transactionHash = await submitRelay({ l1, relayer, account, chain, hub, message, anchor, proof, deliveryGas });
+      const transactionHash = await submitRelay({
+        l1,
+        relayer,
+        account,
+        chain,
+        hub,
+        message,
+        anchor,
+        proof,
+        deliveryGas,
+      });
       const failed = await l1.readContract({
         address: hub,
         abi: HUB_RELAY_ABI,

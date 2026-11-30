@@ -125,7 +125,7 @@ export async function fetchDomainMessages(
   context: MessageContext,
 ): Promise<RecordedMessage<DomainMessage>[]> {
   const logs = await client.getLogs({ address: spoke, event: DOMAIN_MESSAGE_RECORDED_EVENT, ...range });
-  const messages = logs.map(log => {
+  const messages = logs.map((log) => {
     const { message: encoded, messageId } = log.args;
     if (encoded === undefined || messageId === undefined) throw new Error("prover: incomplete event log");
     const message = decodeDomainMessage(encoded);
@@ -210,11 +210,22 @@ export async function fetchDomainBatch(
   }
   const inRange = recorded
     .filter((m) => m.message.sourceNonce >= batch.fromNonce && m.message.sourceNonce < batch.toNonce)
-    .sort((a, b) => (a.message.sourceNonce < b.message.sourceNonce ? -1 : a.message.sourceNonce > b.message.sourceNonce ? 1 : 0));
+    .sort((a, b) =>
+      a.message.sourceNonce < b.message.sourceNonce ? -1 : a.message.sourceNonce > b.message.sourceNonce ? 1 : 0,
+    );
   if (BigInt(inRange.length) !== expected) {
-    throw new Error(`prover: batch [${batch.fromNonce}, ${batch.toNonce}) has ${inRange.length} events, expected ${expected}`);
+    throw new Error(
+      `prover: batch [${batch.fromNonce}, ${batch.toNonce}) has ${inRange.length} events, expected ${expected}`,
+    );
   }
-  const stateIds = await fetchDomainMessageIds(domain, spoke, batch.fromNonce, batch.toNonce, batch.lastDomainBlock, idPageSize);
+  const stateIds = await fetchDomainMessageIds(
+    domain,
+    spoke,
+    batch.fromNonce,
+    batch.toNonce,
+    batch.lastDomainBlock,
+    idPageSize,
+  );
   for (const [i, entry] of inRange.entries()) {
     const nonce = batch.fromNonce + BigInt(i);
     if (entry.message.sourceNonce !== nonce) {
@@ -255,13 +266,23 @@ export async function fetchAttestations(
   const { maxLogRange = DEFAULT_MAX_LOG_RANGE } = options;
   const updates: Attestation[] = [];
   for (const chunk of logRanges(range.fromBlock, range.toBlock, maxLogRange)) {
-    const logs = await l1.getLogs({ address: hub, event: DOMAIN_STATE_UPDATED_EVENT, args: { domainChainId }, ...chunk });
+    const logs = await l1.getLogs({
+      address: hub,
+      event: DOMAIN_STATE_UPDATED_EVENT,
+      args: { domainChainId },
+      ...chunk,
+    });
     for (const log of logs) {
       const { domainBlockNumber, domainAnchor, stateNonce } = log.args;
       if (domainBlockNumber === undefined || domainAnchor === undefined || stateNonce === undefined) {
         throw new Error("prover: incomplete event log");
       }
-      updates.push({ stateNonce, height: BigInt(domainBlockNumber), anchor: domainAnchor, blockNumber: log.blockNumber });
+      updates.push({
+        stateNonce,
+        height: BigInt(domainBlockNumber),
+        anchor: domainAnchor,
+        blockNumber: log.blockNumber,
+      });
     }
   }
   return updates.sort((a, b) => (a.stateNonce < b.stateNonce ? -1 : a.stateNonce > b.stateNonce ? 1 : 0));
@@ -304,7 +325,8 @@ export async function fetchBatches(
   let firstDomainBlock = after ? after.lastDomainBlock + 1n : 0n;
   for (const update of updates) {
     const block = await domainBlockAt(l1, hub, domainChainId, update.height);
-    if (!block) throw new Error(`prover: domain ${domainChainId} is not registered as of attested height ${update.height}`);
+    if (!block)
+      throw new Error(`prover: domain ${domainChainId} is not registered as of attested height ${update.height}`);
     const count = await domainMessageCountAt(domain, spoke, block.number);
     batches.push({
       stateNonce: update.stateNonce,
@@ -394,7 +416,13 @@ export async function domainMessageDeliveryStatus(
       blockNumber,
     }),
   ]);
-  return !relayed ? "pending" : failed ? "failed" : message.destinationChainId === context.l1ChainId ? "delivered" : "queued";
+  return !relayed
+    ? "pending"
+    : failed
+      ? "failed"
+      : message.destinationChainId === context.l1ChainId
+        ? "delivered"
+        : "queued";
 }
 
 /**

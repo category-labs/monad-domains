@@ -127,7 +127,8 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
 
   const latestBlock = await l1.getBlock({ blockTag: "latest" });
   // The fee never buys more than one L1 block of gas, so a larger limit could never execute.
-  if (gas > latestBlock.gasLimit) throw new Error(`sequence: gas ${gas} exceeds the L1 block gas limit ${latestBlock.gasLimit}`);
+  if (gas > latestBlock.gasLimit)
+    throw new Error(`sequence: gas ${gas} exceeds the L1 block gas limit ${latestBlock.gasLimit}`);
   const domainGasPrice = await readDomainGasPrice(l1, hub);
   const rawTransaction = await sender.signTransaction({
     type: "eip1559",
@@ -160,7 +161,9 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
     if (published !== "0x") encryptionKey = published;
   }
   if (!encryptionKey || encryptionKey === "0x") {
-    throw new Error("sequence: domain has no encryption public key; register one before submitting private transactions");
+    throw new Error(
+      "sequence: domain has no encryption public key; register one before submitting private transactions",
+    );
   }
   const rlpTx = await encryptTransaction(encryptionKey, domainChainId, rawTransaction);
 
@@ -191,7 +194,11 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
     gas: (await l1.estimateContractGas(request)) + HUB_INPUT_GAS_HEADROOM,
   });
   const receipt = await l1.waitForTransactionReceipt({ hash: l1TxHash });
-  const [log] = parseEventLogs({ abi: HUB_SEQUENCING_ABI, eventName: "DomainTransactionSequenced", logs: receipt.logs });
+  const [log] = parseEventLogs({
+    abi: HUB_SEQUENCING_ABI,
+    eventName: "DomainTransactionSequenced",
+    logs: receipt.logs,
+  });
   const event = log ? { domainChainId: log.args.domainChainId, fee: log.args.fee } : null;
 
   return { l1TxHash, domainTxHash, rawTransaction, fee, event };

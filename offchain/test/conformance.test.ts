@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import {
-  decodePlaintext, decodeEncryptionPubKey, encodePlaintext, encodeTransfer, encodeEncryptionPubKey, hashDomainMessage, hashMessage,
-  type DomainMessage, type Message,
+  decodePlaintext,
+  decodeEncryptionPubKey,
+  encodePlaintext,
+  encodeTransfer,
+  encodeEncryptionPubKey,
+  hashDomainMessage,
+  hashMessage,
+  type DomainMessage,
+  type Message,
 } from "../src/message.js";
 import { getProof, root, verify } from "../src/merkle.js";
 import { proveMessage, type RecordedMessage } from "../src/prover.js";
@@ -33,7 +40,7 @@ const EXPECTED_LEAVES = [
   "0x4e7dd7d1a45c3d0c283bd8874f54593128978f924c6f2a1cad2e6abac8efb487",
   "0xe099960fbea6b5751bd0210e723748e7f24896cc9b95bec55c10d485068b1b90",
   "0xec5fd527abb2f61f8d723e20faf304273ff0008d7b14db82eafcc7f4eb5e93d0",
-  "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15"
+  "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
 ] as const satisfies readonly Hex[];
 
 const EXPECTED_ROOTS = [
@@ -41,33 +48,31 @@ const EXPECTED_ROOTS = [
   "0x264718a72384f78611e6e995979382477d986cace07e7ddb632732d81232131c",
   "0xf33db6dfaad9d1ad78d4f408cf972587d2c885b774e7bde4959345b04f0fb8f9",
   "0xb9d10b8e3cddb9737ed70140f7d307cb1ca20a6e6f1fb73532cfd852e4937921",
-  "0x2aca8eb7e9cd1ffdadf270fce3bce105093e15369396f498edbd8bf0cb673056"
+  "0x2aca8eb7e9cd1ffdadf270fce3bce105093e15369396f498edbd8bf0cb673056",
 ] as const satisfies readonly Hex[];
 
 const EXPECTED_PROOFS: Hex[][] = [
   [
     "0x4e7dd7d1a45c3d0c283bd8874f54593128978f924c6f2a1cad2e6abac8efb487",
     "0x0fc25524c0830fe6ecfcf8a737a78522640d9ced6da96d331b5c722140bc9aec",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15"
+    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
   ],
   [
     "0x5f9026553b479ab6c7f6634745aafb4b320183912787adc801e2b85d4ccdefc2",
     "0x0fc25524c0830fe6ecfcf8a737a78522640d9ced6da96d331b5c722140bc9aec",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15"
+    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
   ],
   [
     "0xec5fd527abb2f61f8d723e20faf304273ff0008d7b14db82eafcc7f4eb5e93d0",
     "0x264718a72384f78611e6e995979382477d986cace07e7ddb632732d81232131c",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15"
+    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
   ],
   [
     "0xe099960fbea6b5751bd0210e723748e7f24896cc9b95bec55c10d485068b1b90",
     "0x264718a72384f78611e6e995979382477d986cace07e7ddb632732d81232131c",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15"
+    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
   ],
-  [
-    "0xb9d10b8e3cddb9737ed70140f7d307cb1ca20a6e6f1fb73532cfd852e4937921"
-  ]
+  ["0xb9d10b8e3cddb9737ed70140f7d307cb1ca20a6e6f1fb73532cfd852e4937921"],
 ];
 
 test("hashMessage matches Solidity MessageLib for all vector messages", () => {
@@ -124,16 +129,13 @@ const VECTOR_CONTEXT = { l1ChainId: 31337n, hub: "0xf13D09eD3cbdD1C930d4de74808d
  * block 10 with keccak256("block hash") as the block hash and the 5-leaf tree root as the anchor.
  */
 test("stateTransitionDigest matches DomainHub.stateTransitionDigest", () => {
-  const digest = stateTransitionDigest(
-    VECTOR_CONTEXT,
-    {
-      domainChainId: 7777n,
-      stateNonce: 0n,
-      domainBlockNumber: 10n,
-      newBlockHash: keccak256(toHex("block hash")),
-      domainAnchor: EXPECTED_ROOTS[4],
-    },
-  );
+  const digest = stateTransitionDigest(VECTOR_CONTEXT, {
+    domainChainId: 7777n,
+    stateNonce: 0n,
+    domainBlockNumber: 10n,
+    newBlockHash: keccak256(toHex("block hash")),
+    domainAnchor: EXPECTED_ROOTS[4],
+  });
   assert.equal(digest, "0xd77443a084ac6dc2079c8be19b955cef936d23dd7b67c590f798896f20732f6f");
 });
 
@@ -151,7 +153,10 @@ test("hashDomainMessage matches MessageLib.hashDomainMessage", () => {
     salt: toHex(1, { size: 32 }),
     data: encodeTransfer(toHex(0x3000, { size: 20 }) as Address, toHex(0x4000, { size: 20 }) as Address, 10n ** 18n),
   };
-  assert.equal(hashDomainMessage(toL1, VECTOR_CONTEXT), "0xa0e7d092669d8549053b94ad7d773382718f697c90b97d1518cf69062af286b2");
+  assert.equal(
+    hashDomainMessage(toL1, VECTOR_CONTEXT),
+    "0xa0e7d092669d8549053b94ad7d773382718f697c90b97d1518cf69062af286b2",
+  );
   const toDomain: DomainMessage = {
     ...toL1,
     destinationChainId: 8888n,
@@ -160,12 +165,19 @@ test("hashDomainMessage matches MessageLib.hashDomainMessage", () => {
     salt: toHex(0, { size: 32 }),
     data: "0x04c0ffee",
   };
-  assert.equal(hashDomainMessage(toDomain, VECTOR_CONTEXT), "0x0006269e652eae44fcce4ec4b8c40d704df704e015584ce0749d3fe1eac3c4ef");
+  assert.equal(
+    hashDomainMessage(toDomain, VECTOR_CONTEXT),
+    "0x0006269e652eae44fcce4ec4b8c40d704df704e015584ce0749d3fe1eac3c4ef",
+  );
 });
 
 /** Plaintext vector: a message from 0x1000 to 0x2000 carrying 0x1234. */
 test("encodePlaintext matches MessageLib.encodePlaintext", () => {
-  const plaintext = { from: toHex(0x1000, { size: 20 }) as Address, to: toHex(0x2000, { size: 20 }) as Address, data: "0x1234" as Hex };
+  const plaintext = {
+    from: toHex(0x1000, { size: 20 }) as Address,
+    to: toHex(0x2000, { size: 20 }) as Address,
+    data: "0x1234" as Hex,
+  };
   const encoded = encodePlaintext(plaintext);
   assert.equal(keccak256(encoded), "0x7a9c9eb956b730e4846f08c2553b355ef73f56830298acb60d4666b3b5f8b0ef");
   assert.deepEqual(decodePlaintext(encoded), plaintext);

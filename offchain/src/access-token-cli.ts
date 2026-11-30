@@ -13,7 +13,10 @@ import { DOMAIN_RPC_AUTH_HEADER, signDomainAccessToken } from "./chain.js";
 async function main() {
   const domainChainId = process.env.DOMAIN_CHAIN_ID;
   const key = process.env.ACCOUNT_KEY as Hex | undefined;
-  if (!domainChainId || !key) throw new Error(`access-token: DOMAIN_CHAIN_ID and ACCOUNT_KEY are required (the token goes in the ${DOMAIN_RPC_AUTH_HEADER} header)`);
+  if (!domainChainId || !key)
+    throw new Error(
+      `access-token: DOMAIN_CHAIN_ID and ACCOUNT_KEY are required (the token goes in the ${DOMAIN_RPC_AUTH_HEADER} header)`,
+    );
   console.log(await signDomainAccessToken(key, BigInt(domainChainId)));
 }
 

@@ -1,7 +1,22 @@
-import { createPublicClient, createWalletClient, http, type Address, type Chain, type Hex, type PublicClient, type WalletClient } from "viem";
+import {
+  createPublicClient,
+  createWalletClient,
+  http,
+  type Address,
+  type Chain,
+  type Hex,
+  type PublicClient,
+  type WalletClient,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { DOMAIN_SPOKE, domainTransportFor, fetchL1Chain } from "./chain.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
+import {
+  attestCheckpoint,
+  buildCheckpoint,
+  HUB_CHECKPOINT_ABI,
+  nextCheckpointHeight,
+  oldestUnattestedPeriod,
+} from "./checkpoint.js";
 import { relayPending, type RelayConfig, type RelayState } from "./relay.js";
 
 /**
@@ -79,8 +94,16 @@ export class DomainRelayer {
       const { l1RpcUrl, submitterKey, relayerKey = submitterKey } = this.config;
       this.chain = await fetchL1Chain(l1RpcUrl);
       this.l1 = createPublicClient({ chain: this.chain, transport: http(l1RpcUrl) });
-      this.submitter = createWalletClient({ account: privateKeyToAccount(submitterKey), chain: this.chain, transport: http(l1RpcUrl) });
-      this.relayer = createWalletClient({ account: privateKeyToAccount(relayerKey), chain: this.chain, transport: http(l1RpcUrl) });
+      this.submitter = createWalletClient({
+        account: privateKeyToAccount(submitterKey),
+        chain: this.chain,
+        transport: http(l1RpcUrl),
+      });
+      this.relayer = createWalletClient({
+        account: privateKeyToAccount(relayerKey),
+        chain: this.chain,
+        transport: http(l1RpcUrl),
+      });
     }
     return { chain: this.chain, l1: this.l1, submitter: this.submitter, relayer: this.relayer };
   }
@@ -93,14 +116,26 @@ export class DomainRelayer {
       const { chainId, domainRpcUrl, rpcKey, validatorKeys } = domain.config;
       try {
         // Batching sends each page of `domainMessageIds` reads as one JSON-RPC request.
-        domain.client ??= createPublicClient({ transport: await domainTransportFor(domainRpcUrl, chainId, rpcKey, { batch: true }) });
+        domain.client ??= createPublicClient({
+          transport: await domainTransportFor(domainRpcUrl, chainId, rpcKey, { batch: true }),
+        });
         const client = domain.client;
 
         // A domain that fell behind catches up one checkpoint after the other.
         for (;;) {
           const [lastAttested, interval, oldestPeriod] = await Promise.all([
-            l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [chainId] }),
-            l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [chainId] }),
+            l1.readContract({
+              address: hub,
+              abi: HUB_CHECKPOINT_ABI,
+              functionName: "domainBlockNumbers",
+              args: [chainId],
+            }),
+            l1.readContract({
+              address: hub,
+              abi: HUB_CHECKPOINT_ABI,
+              functionName: "checkpointIntervals",
+              args: [chainId],
+            }),
             oldestUnattestedPeriod(l1, hub, chainId),
           ]);
           if (interval === 0n) throw new Error(`domain ${chainId} is not registered on ${hub}`);
@@ -108,19 +143,35 @@ export class DomainRelayer {
           const finalized = await l1.getBlock({ blockTag: "finalized" });
           const height = nextCheckpointHeight(BigInt(lastAttested), BigInt(interval), finalized.number, oldestPeriod);
           if (height === null || validatorKeys.length === 0) break;
-          const checkpoint = await buildCheckpoint({ l1, domain: client, hub, spoke: domain.spoke, domainChainId: chainId, height });
+          const checkpoint = await buildCheckpoint({
+            l1,
+            domain: client,
+            hub,
+            spoke: domain.spoke,
+            domainChainId: chainId,
+            height,
+          });
           const result = await attestCheckpoint({ l1, submitter, chain, hub, checkpoint, validatorKeys });
           if (!result.advanced) break; // other validators have yet to sign
           domain.status.checkpoints++;
           domain.status.attestedHeight = height.toString();
           if (checkpoint.toNonce > checkpoint.fromNonce) {
-            this.log(`relayer: domain ${chainId} checkpoint ${height} anchors messages [${checkpoint.fromNonce}, ${checkpoint.toNonce})`);
+            this.log(
+              `relayer: domain ${chainId} checkpoint ${height} anchors messages [${checkpoint.fromNonce}, ${checkpoint.toNonce})`,
+            );
           }
         }
 
         const relayConfig: RelayConfig = {
-          l1, domain: client, relayer, chain, hub, spoke: domain.spoke, domainChainId: chainId,
-          scanFromBlock: domain.config.scanFromBlock, deliveryGas: this.config.deliveryGas,
+          l1,
+          domain: client,
+          relayer,
+          chain,
+          hub,
+          spoke: domain.spoke,
+          domainChainId: chainId,
+          scanFromBlock: domain.config.scanFromBlock,
+          deliveryGas: this.config.deliveryGas,
         };
         for (const { message, transactionHash, delivered } of await relayPending(relayConfig, domain.relay)) {
           domain.status.relayed++;
