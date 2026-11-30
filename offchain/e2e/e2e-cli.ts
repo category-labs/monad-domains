@@ -4,9 +4,10 @@ import {
   createWalletClient,
   defineChain,
   encodeFunctionData,
+  erc20Abi,
+  getAbiItem,
   getContractAddress,
   http,
-  parseAbiItem,
   parseEventLogs,
   toFunctionSelector,
   type Address,
@@ -19,7 +20,8 @@ import { loadArtifact } from "../src/artifacts.js";
 import { fetchL1Chain } from "../src/chain.js";
 import { setupDomain } from "../src/setup.js";
 import { readDomainGasPrice, sequenceTransaction } from "../src/sequence.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI } from "../src/checkpoint.js";
+import { DOMAIN_HUB_ABI } from "../src/abis.js";
+import { attestCheckpoint, buildCheckpoint } from "../src/checkpoint.js";
 import {
   fetchL1Messages,
   fetchDomainBatch,
@@ -251,8 +253,8 @@ async function main() {
   const bridgedArt = loadArtifact("BridgedERC20.sol", "BridgedERC20");
   const tokenArt = loadArtifact("TestERC20.sol", "TestERC20");
   const rulesArt = loadArtifact("DomainAccessRules.sol", "DomainAccessRules");
-  const BALANCE_OF = toFunctionSelector("balanceOf(address)");
-  const ALLOWANCE = toFunctionSelector("allowance(address,address)");
+  const BALANCE_OF = toFunctionSelector(getAbiItem({ abi: erc20Abi, name: "balanceOf" }));
+  const ALLOWANCE = toFunctionSelector(getAbiItem({ abi: erc20Abi, name: "allowance" }));
   const SUBJECT_MATCH = 1; // DomainAccessRules.AccessMode.SubjectMatch
 
   const confirm = async (hash: Hex, label: string) => {
@@ -467,7 +469,7 @@ async function main() {
   // checkpoint. Finality on the devnet trails the head by a few blocks, so wait for the slot
   // to finalize before reading the domain state there.
   const interval = BigInt(
-    await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [DOMAIN_CHAIN_ID] }),
+    await l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "checkpointIntervals", args: [DOMAIN_CHAIN_ID] }),
   );
   const checkpointHeight = ((burnReceipt.blockNumber + interval - 1n) / interval) * interval;
   await retry(
@@ -740,7 +742,7 @@ async function main() {
   );
   const pinned = await domainAs(BOB_KEY).getLogs({
     address: logToken,
-    event: parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)"),
+    event: getAbiItem({ abi: erc20Abi, name: "Transfer" }),
     args: { to: bob.address },
     fromBlock: logsFrom,
     toBlock: "latest",

@@ -1,4 +1,5 @@
-import { parseAbiItem, type Address, type Hex, type PublicClient } from "viem";
+import { getAbiItem, type Address, type Hex, type PublicClient } from "viem";
+import { DOMAIN_HUB_ABI, DOMAIN_SPOKE_ABI } from "./abis.js";
 import { batchRoot, domainBlockAt, domainMessageCountAt, fetchDomainMessageIds } from "./checkpoint.js";
 import {
   decodeDomainMessage,
@@ -12,45 +13,22 @@ import {
 } from "./message.js";
 import { getProof, root } from "./merkle.js";
 
-export const L1_MESSAGE_RECORDED_EVENT = parseAbiItem(
-  "event L1MessageRecorded(uint64 indexed domainChainId, uint64 sourceChainId, address indexed from, address indexed to, bytes data, uint256 nonce, uint256 fee, bytes32 messageHash)",
-);
+export const L1_MESSAGE_RECORDED_EVENT = getAbiItem({ abi: DOMAIN_HUB_ABI, name: "L1MessageRecorded" });
 
-export const ENCRYPTED_MESSAGE_RECORDED_EVENT = parseAbiItem(
-  "event EncryptedMessageRecorded(uint64 indexed domainChainId, uint64 indexed sourceChainId, uint256 sourceNonce, bytes ciphertext, uint256 nonce, uint256 fee)",
-);
+export const ENCRYPTED_MESSAGE_RECORDED_EVENT = getAbiItem({ abi: DOMAIN_HUB_ABI, name: "EncryptedMessageRecorded" });
 
-export const DOMAIN_MESSAGE_RECORDED_EVENT = parseAbiItem(
-  "event DomainMessageRecorded(bytes32 indexed messageId, bytes message)",
-);
+export const DOMAIN_MESSAGE_RECORDED_EVENT = getAbiItem({ abi: DOMAIN_SPOKE_ABI, name: "DomainMessageRecorded" });
 
 /** Emitted by the spoke for every protocol-delivered L1 -> domain message. */
-export const L1_MESSAGE_RELAYED_EVENT = parseAbiItem(
-  "event L1MessageRelayed(bytes32 indexed messageHash, uint64 sourceChainId, address indexed from, address indexed to, uint256 nonce, bool success)",
-);
+export const L1_MESSAGE_RELAYED_EVENT = getAbiItem({ abi: DOMAIN_SPOKE_ABI, name: "L1MessageRelayed" });
 
-export const DOMAIN_MESSAGE_RELAYED_EVENT = parseAbiItem(
-  "event DomainMessageRelayed(uint64 indexed sourceChainId, bytes32 indexed messageHash, address indexed from, address to, uint256 nonce, bool success)",
-);
+export const DOMAIN_MESSAGE_RELAYED_EVENT = getAbiItem({ abi: DOMAIN_HUB_ABI, name: "DomainMessageRelayed" });
 
 /** Emitted by the hub when it forwards a domain message; `deliveryNonce` is its nonce on the destination. */
-export const DOMAIN_MESSAGE_ROUTED_EVENT = parseAbiItem(
-  "event DomainMessageRouted(bytes32 indexed messageId, uint64 indexed sourceChainId, uint64 indexed destinationChainId, uint256 deliveryNonce)",
-);
+export const DOMAIN_MESSAGE_ROUTED_EVENT = getAbiItem({ abi: DOMAIN_HUB_ABI, name: "DomainMessageRouted" });
 
 /** Emitted by the hub when a quorum attests a checkpoint; `domainAnchor` is that batch's root. */
-export const DOMAIN_STATE_UPDATED_EVENT = parseAbiItem(
-  "event DomainStateUpdated(uint64 indexed domainChainId, uint256 stateNonce, uint64 domainBlockNumber, bytes32 newBlockHash, bytes32 domainAnchor)",
-);
-
-const HUB_DELIVERY_ABI = [
-  parseAbiItem("function relayedDomainMessages(uint64 sourceChainId, bytes32 messageHash) view returns (bool)"),
-  parseAbiItem("function failedDomainMessages(uint64 sourceChainId, bytes32 messageHash) view returns (bool)"),
-] as const;
-
-const DOMAIN_ANCHOR_ABI = [
-  parseAbiItem("function domainAnchors(uint64 domainChainId, bytes32 anchor) view returns (bool)"),
-] as const;
+export const DOMAIN_STATE_UPDATED_EVENT = getAbiItem({ abi: DOMAIN_HUB_ABI, name: "DomainStateUpdated" });
 
 /** A message as recorded on-chain, with the position metadata needed for batching. */
 export interface RecordedMessage<T = Message> {
@@ -378,14 +356,14 @@ export async function domainMessageDeliveryStatus(
   const [relayed, failed] = await Promise.all([
     client.readContract({
       address: hub,
-      abi: HUB_DELIVERY_ABI,
+      abi: DOMAIN_HUB_ABI,
       functionName: "relayedDomainMessages",
       args: [message.sourceChainId, messageHash],
       blockNumber,
     }),
     client.readContract({
       address: hub,
-      abi: HUB_DELIVERY_ABI,
+      abi: DOMAIN_HUB_ABI,
       functionName: "failedDomainMessages",
       args: [message.sourceChainId, messageHash],
       blockNumber,
@@ -448,7 +426,7 @@ export async function isDomainAnchorRecorded(
 ): Promise<boolean> {
   return client.readContract({
     address: hub,
-    abi: DOMAIN_ANCHOR_ABI,
+    abi: DOMAIN_HUB_ABI,
     functionName: "domainAnchors",
     args: [domainChainId, anchor],
   });

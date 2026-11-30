@@ -6,6 +6,7 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
+    "generate:abis": "forge build --root .. && node scripts/generate-abis.mjs",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "setup": "tsx src/setup-cli.ts",

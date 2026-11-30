@@ -3,29 +3,15 @@ import {
   createWalletClient,
   http,
   keccak256,
-  parseAbi,
   parseEventLogs,
   type Address,
   type Hex,
   type PublicClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { DOMAIN_HUB_ABI } from "./abis.js";
 import { domainTransportFor, fetchL1Chain } from "./chain.js";
 import { encryptTransaction } from "./encryption.js";
-
-const HUB_SEQUENCING_ABI = parseAbi([
-  "function DOMAIN_GAS_PRICE() view returns (uint256)",
-  "function minSequencingFee(uint256 payloadLength) pure returns (uint256)",
-  "function sequenceToDomain(uint64 domainChainId, bytes rlpTx) payable",
-  "function encryptionPubKeys(uint64 domainChainId) view returns (bytes)",
-  "event DomainTransactionSequenced(uint64 indexed domainChainId, bytes rlpTx, uint256 fee)",
-  "error DomainNotRegistered(uint64 domainChainId)",
-  "error SequencingFeeTooLow(uint256 minFee)",
-  "error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit)",
-  "error DomainBlockSizeLimitExceeded(uint256 words, uint256 limit)",
-  "error InputQueueFull(uint256 wordsNeeded, uint256 wordsAvailable)",
-  "error TooManyUnattestedPeriods(uint64 period, uint64 firstPeriod, uint8 maxUnattestedPeriods)",
-]);
 
 /**
  * Fee fields of a domain transaction. Nothing is charged for it on the domain, but the signed
@@ -51,7 +37,7 @@ export const HUB_INPUT_GAS_HEADROOM = 100_000n;
  * gas limit, and a message delivery runs with exactly that much.
  */
 export async function readDomainGasPrice(l1: PublicClient, hub: Address): Promise<bigint> {
-  return l1.readContract({ address: hub, abi: HUB_SEQUENCING_ABI, functionName: "DOMAIN_GAS_PRICE" });
+  return l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "DOMAIN_GAS_PRICE" });
 }
 
 export interface SequenceConfig {
@@ -153,7 +139,7 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
     try {
       published = await l1.readContract({
         address: hub,
-        abi: HUB_SEQUENCING_ABI,
+        abi: DOMAIN_HUB_ABI,
         functionName: "encryptionPubKeys",
         args: [domainChainId],
       });
@@ -175,7 +161,7 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
   const payloadLength = BigInt((rlpTx.length - 2) / 2);
   const minimumFee = await l1.readContract({
     address: hub,
-    abi: HUB_SEQUENCING_ABI,
+    abi: DOMAIN_HUB_ABI,
     functionName: "minSequencingFee",
     args: [payloadLength],
   });
@@ -187,7 +173,7 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
   const request = {
     account: sender,
     address: hub,
-    abi: HUB_SEQUENCING_ABI,
+    abi: DOMAIN_HUB_ABI,
     functionName: "sequenceToDomain",
     args: [domainChainId, rlpTx],
     value: fee,
@@ -197,7 +183,7 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
     gas: (await l1.estimateContractGas(request)) + HUB_INPUT_GAS_HEADROOM,
   });
   const receipt = await l1.waitForTransactionReceipt({ hash: l1TxHash });
-  const [log] = parseEventLogs({ abi: HUB_SEQUENCING_ABI, eventName: "DomainTransactionSequenced", logs: receipt.logs });
+  const [log] = parseEventLogs({ abi: DOMAIN_HUB_ABI, eventName: "DomainTransactionSequenced", logs: receipt.logs });
   const event = log ? { domainChainId: log.args.domainChainId, fee: log.args.fee } : null;
 
   return { l1TxHash, domainTxHash, rawTransaction, fee, event };

@@ -4,15 +4,17 @@ import {
   decodeAbiParameters,
   encodeAbiParameters,
   encodePacked,
+  getAbiItem,
   keccak256,
   parseAbiParameters,
+  type AbiParameterToPrimitiveType,
   type Address,
+  type ContractFunctionArgs,
   type Hex,
 } from "viem";
+import { DOMAIN_HUB_ABI, DOMAIN_SPOKE_ABI } from "./abis.js";
 
-export const DOMAIN_MESSAGE_PARAMS = parseAbiParameters(
-  "(uint64 sourceChainId, uint64 destinationChainId, address from, address to, uint256 sourceNonce, bytes32 salt, bytes data) message",
-);
+export const DOMAIN_MESSAGE_PARAMS = getAbiItem({ abi: DOMAIN_HUB_ABI, name: "retryDomainMessage" }).inputs;
 
 export interface MessageContext {
   l1ChainId: bigint;
@@ -24,15 +26,7 @@ export interface MessageContext {
  * payload. Bound for another domain, `from`, `to` and `salt` are zero and `data` is
  * `encodePlaintext(from, to, data)` sealed to that domain's encryption public key.
  */
-export interface DomainMessage {
-  sourceChainId: bigint;
-  destinationChainId: bigint;
-  from: Address;
-  to: Address;
-  sourceNonce: bigint;
-  salt: Hex;
-  data: Hex;
-}
+export type DomainMessage = AbiParameterToPrimitiveType<(typeof DOMAIN_MESSAGE_PARAMS)[0]>;
 
 export function generateMessageSalt(): Hex {
   return bytesToHex(randomBytes(32));
@@ -105,13 +99,7 @@ export function domainDeliveryEnvelope(message: DomainMessage, deliveryNonce: bi
  * L1 delivery envelope (including hub forwarding). Mirrors `MessageLib.Message`;
  * `hashMessage` must produce byte-identical results to the Solidity implementation.
  */
-export interface Message {
-  sourceChainId: bigint;
-  from: Address;
-  to: Address;
-  data: Hex;
-  nonce: bigint;
-}
+export type Message = ContractFunctionArgs<typeof DOMAIN_SPOKE_ABI, "nonpayable", "retryL1Message">[0];
 
 /** `keccak256(abi.encodePacked(sourceChainId, from, to, keccak256(data), nonce))`. */
 export function hashMessage(message: Message): Hex {

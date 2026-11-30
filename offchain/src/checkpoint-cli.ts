@@ -1,7 +1,8 @@
 import { createPublicClient, createWalletClient, http, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { DOMAIN_SPOKE, domainTransportFor, fetchL1Chain } from "./chain.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
+import { DOMAIN_HUB_ABI } from "./abis.js";
+import { attestCheckpoint, buildCheckpoint, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
 
 /**
  * One validator pass: derive the checkpoint that is due from the finalized domain state and
@@ -51,8 +52,8 @@ async function main() {
   /** Attests the next checkpoint that is due. Returns whether the hub advanced to it. */
   const pass = async (): Promise<boolean> => {
     const [lastAttested, interval, oldestPeriod] = await Promise.all([
-      l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [domainChainId] }),
-      l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [domainChainId] }),
+      l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "domainBlockNumbers", args: [domainChainId] }),
+      l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "checkpointIntervals", args: [domainChainId] }),
       oldestUnattestedPeriod(l1, hub, domainChainId),
     ]);
     if (interval === 0n) throw new Error(`checkpoint: domain ${domainChainId} is not registered on ${hub}`);

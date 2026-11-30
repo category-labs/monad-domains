@@ -1,3 +1,4 @@
+export { DOMAIN_HUB_ABI, DOMAIN_SPOKE_ABI } from "./abis.js";
 export { setupDomain, type SetupConfig, type SetupResult } from "./setup.js";
 export {
   domainFeeCaps,

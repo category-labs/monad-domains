@@ -1,7 +1,10 @@
-import { parseAbi, type Account, type Address, type Chain, type Hex, type PublicClient, type WalletClient } from "viem";
+import type { Account, Address, Chain, Hex, PublicClient, WalletClient } from "viem";
+import { DOMAIN_HUB_ABI } from "./abis.js";
 import type { DomainMessage, MessageContext } from "./message.js";
 import { fetchBatches, fetchDomainBatch, proveMessage, type DomainBatch } from "./prover.js";
 import { HUB_INPUT_GAS_HEADROOM } from "./sequence.js";
+
+export { DOMAIN_HUB_ABI as HUB_RELAY_ABI };
 
 /**
  * Relaying of domain-origin messages. A message becomes provable once a quorum of validators
@@ -10,32 +13,6 @@ import { HUB_INPUT_GAS_HEADROOM } from "./sequence.js";
  * destination for the delivery fee the caller attaches. The hub verifies every proof; the
  * envelopes come from the source domain's RPC, which serves them to the domain's operators.
  */
-
-export const HUB_RELAY_ABI = parseAbi([
-  "struct DomainMessage { uint64 sourceChainId; uint64 destinationChainId; address from; address to; uint256 sourceNonce; bytes32 salt; bytes data; }",
-  "function relayDomainMessage(DomainMessage message, bytes32 anchor, bytes32[] proof) payable returns (bool success)",
-  "function relayedDomainMessages(uint64 sourceChainId, bytes32 messageHash) view returns (bool)",
-  "function failedDomainMessages(uint64 sourceChainId, bytes32 messageHash) view returns (bool)",
-  "function minDeliveryFee(uint256 dataLength) pure returns (uint256)",
-  "function DOMAIN_GAS_PRICE() view returns (uint256)",
-  "error SameDomain()",
-  "error DomainNotRegistered(uint64 domainChainId)",
-  "error ZeroAddress()",
-  "error EncryptedMessageWithSender()",
-  "error EncryptedMessageWithTarget()",
-  "error EncryptedMessageWithSalt()",
-  "error MessageAlreadyRelayed()",
-  "error UnknownAnchor()",
-  "error InvalidProof()",
-  "error UnexpectedL1CallbackFee()",
-  "error NoEncryptionPubKey(uint64 domainChainId)",
-  "error DeliveryFeeTooLow(uint256 minFee)",
-  "error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit)",
-  "error DomainBlockSizeLimitExceeded(uint256 words, uint256 limit)",
-  "error InputQueueFull(uint256 wordsNeeded, uint256 wordsAvailable)",
-  "error TooManyUnattestedPeriods(uint64 period, uint64 firstPeriod, uint8 maxUnattestedPeriods)",
-  "error SafeCastOverflowedUintDowncast(uint8 bits, uint256 value)",
-]);
 
 export interface RelayConfig {
   l1: PublicClient;
@@ -99,7 +76,7 @@ export async function relayPending(config: RelayConfig, state: RelayState): Prom
       const { message, messageHash } = recorded;
       const alreadyRelayed = await l1.readContract({
         address: hub,
-        abi: HUB_RELAY_ABI,
+        abi: DOMAIN_HUB_ABI,
         functionName: "relayedDomainMessages",
         args: [domainChainId, messageHash],
       });
@@ -108,7 +85,7 @@ export async function relayPending(config: RelayConfig, state: RelayState): Prom
       const transactionHash = await submitRelay({ l1, relayer, account, chain, hub, message, anchor, proof, deliveryGas });
       const failed = await l1.readContract({
         address: hub,
-        abi: HUB_RELAY_ABI,
+        abi: DOMAIN_HUB_ABI,
         functionName: "failedDomainMessages",
         args: [domainChainId, messageHash],
       });
@@ -137,11 +114,11 @@ async function submitRelay(args: {
     const [minimumFee, gasPrice] = await Promise.all([
       l1.readContract({
         address: hub,
-        abi: HUB_RELAY_ABI,
+        abi: DOMAIN_HUB_ABI,
         functionName: "minDeliveryFee",
         args: [BigInt((message.data.length - 2) / 2)],
       }),
-      l1.readContract({ address: hub, abi: HUB_RELAY_ABI, functionName: "DOMAIN_GAS_PRICE" }),
+      l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "DOMAIN_GAS_PRICE" }),
     ]);
     value = minimumFee + deliveryGas * gasPrice;
   }
@@ -149,7 +126,7 @@ async function submitRelay(args: {
     account,
     chain,
     address: hub,
-    abi: HUB_RELAY_ABI,
+    abi: DOMAIN_HUB_ABI,
     functionName: "relayDomainMessage",
     args: [message, anchor, proof],
     value,

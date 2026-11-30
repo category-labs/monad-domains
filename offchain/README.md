@@ -1,5 +1,11 @@
 # Off-chain tooling
 
+## Contract ABIs
+
+After changing a hub or spoke ABI, run `npm run generate:abis` from `offchain/`.
+The command builds the contracts with Foundry and writes their ABIs to `src/abis.ts`.
+Commit the generated file with the Solidity change. CI checks it against the compiler output.
+
 ## Domain setup
 
 `npm run setup` (`src/setup.ts`) brings up a fully L1-sequenced domain end-to-end — deploying the

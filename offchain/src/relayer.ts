@@ -1,7 +1,8 @@
 import { createPublicClient, createWalletClient, http, type Address, type Chain, type Hex, type PublicClient, type WalletClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { DOMAIN_SPOKE, domainTransportFor, fetchL1Chain } from "./chain.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
+import { DOMAIN_HUB_ABI } from "./abis.js";
+import { attestCheckpoint, buildCheckpoint, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
 import { relayPending, type RelayConfig, type RelayState } from "./relay.js";
 
 /**
@@ -99,8 +100,8 @@ export class DomainRelayer {
         // A domain that fell behind catches up one checkpoint after the other.
         for (;;) {
           const [lastAttested, interval, oldestPeriod] = await Promise.all([
-            l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [chainId] }),
-            l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [chainId] }),
+            l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "domainBlockNumbers", args: [chainId] }),
+            l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "checkpointIntervals", args: [chainId] }),
             oldestUnattestedPeriod(l1, hub, chainId),
           ]);
           if (interval === 0n) throw new Error(`domain ${chainId} is not registered on ${hub}`);

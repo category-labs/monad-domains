@@ -17,7 +17,8 @@ import { loadArtifact } from "../src/artifacts.js";
 import { fetchL1Chain } from "../src/chain.js";
 import { setupDomain } from "../src/setup.js";
 import { readDomainGasPrice, sequenceTransaction } from "../src/sequence.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI } from "../src/checkpoint.js";
+import { DOMAIN_HUB_ABI } from "../src/abis.js";
+import { attestCheckpoint, buildCheckpoint } from "../src/checkpoint.js";
 import {
   decodeDomainMessage,
   type DomainMessage,
@@ -256,7 +257,7 @@ async function main() {
   // -------------------------------------------------------------------------
   step("5. validator attests A's next scheduled checkpoint (anchors the batch)");
   // -------------------------------------------------------------------------
-  const interval = BigInt(await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [DOMAIN_A] }));
+  const interval = BigInt(await l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "checkpointIntervals", args: [DOMAIN_A] }));
   const lastBlock = recorded[recorded.length - 1]!.blockNumber;
   const checkpointHeight = ((lastBlock + interval - 1n) / interval) * interval;
   await retry(`L1 block ${checkpointHeight} finalized`, () => l1.getBlock({ blockTag: "finalized" }).then((b) => b.number), (f) => f >= checkpointHeight, 120_000);

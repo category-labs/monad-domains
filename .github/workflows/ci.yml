@@ -28,6 +28,11 @@ jobs:
       - name: Build
         run: forge build --sizes
 
+      - name: Check TypeScript ABIs
+        run: |
+          node offchain/scripts/generate-abis.mjs
+          git diff --exit-code -- offchain/src/abis.ts
+
       - name: Test
         run: forge test -vvv
 

@@ -3,7 +3,6 @@ import {
   encodeAbiParameters,
   hashTypedData,
   keccak256,
-  parseAbi,
   serializeSignature,
   toHex,
   zeroHash,
@@ -14,8 +13,11 @@ import {
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount, sign } from "viem/accounts";
+import { DOMAIN_HUB_ABI, DOMAIN_SPOKE_ABI } from "./abis.js";
 import { root } from "./merkle.js";
 import type { MessageContext } from "./message.js";
+
+export { DOMAIN_HUB_ABI as HUB_CHECKPOINT_ABI, DOMAIN_SPOKE_ABI as SPOKE_BATCH_ABI };
 
 /**
  * Validator-side attestation of a domain checkpoint.
@@ -41,32 +43,6 @@ import type { MessageContext } from "./message.js";
  * checkpoint, so a proposal built against a hub state the hub has since moved past is
  * rejected here before it is signed.
  */
-
-export const HUB_CHECKPOINT_ABI = parseAbi([
-  "function domainBlockNumbers(uint64 domainChainId) view returns (uint64)",
-  "function checkpointIntervals(uint64 domainChainId) view returns (uint64)",
-  "function stateNonces(uint64 domainChainId) view returns (uint256)",
-  "function latestDomainBlock(uint64 domainChainId) view returns (uint64 l1BlockNumber, uint64 domainBlockNumber)",
-  "function hasVotedFor(bytes32 digest, address validator) view returns (bool)",
-  "function stateVotes(bytes32 digest) view returns (uint256)",
-  "function quorums(uint64 domainChainId) view returns (uint256)",
-  "function stateTransitionDigest(uint64 domainChainId, uint64 domainBlockNumber, bytes32 newBlockHash, bytes32 domainAnchor) view returns (bytes32)",
-  "function submitStateSignature(uint64 domainChainId, uint64 domainBlockNumber, bytes32 newBlockHash, bytes32 domainAnchor, bytes signature)",
-  "error DomainNotRegistered(uint64 domainChainId)",
-  "error StaleBlockNumber(uint64 latestBlockNumber)",
-  "error BlockNumberNotInPast(uint256 currentBlockNumber)",
-  "error BlockNumberOffSchedule(uint64 checkpointInterval)",
-  "error ECDSAInvalidSignature()",
-  "error ECDSAInvalidSignatureLength(uint256 length)",
-  "error ECDSAInvalidSignatureS(bytes32 s)",
-  "error NotValidator(address signer)",
-  "error AlreadyVoted(address signer)",
-]);
-
-export const SPOKE_BATCH_ABI = parseAbi([
-  "function domainMessageCount() view returns (uint256)",
-  "function domainMessageIds(uint256 sourceNonce) view returns (bytes32)",
-]);
 
 /**
  * Gas added to the estimate of a vote that does not complete the quorum: if another
@@ -155,7 +131,7 @@ export async function domainBlockAt(
 ): Promise<DomainBlockRef | null> {
   const [l1BlockNumber, number] = await l1.readContract({
     address: hub,
-    abi: HUB_CHECKPOINT_ABI,
+    abi: DOMAIN_HUB_ABI,
     functionName: "latestDomainBlock",
     args: [domainChainId],
     blockNumber: l1Height,
@@ -219,7 +195,7 @@ export async function domainMessageCountAt(domain: PublicClient, spoke: Address,
   try {
     return (await domain.readContract({
       address: spoke,
-      abi: SPOKE_BATCH_ABI,
+      abi: DOMAIN_SPOKE_ABI,
       functionName: "domainMessageCount",
       blockNumber,
     })) as bigint;
@@ -253,7 +229,7 @@ export async function fetchDomainMessageIds(
       nonces.map((nonce) =>
         domain.readContract({
           address: spoke,
-          abi: SPOKE_BATCH_ABI,
+          abi: DOMAIN_SPOKE_ABI,
           functionName: "domainMessageIds",
           args: [nonce],
           blockNumber,
@@ -350,9 +326,9 @@ export async function buildCheckpoint(args: {
   const { l1, domain, hub, spoke, domainChainId, height, idPageSize } = args;
   const hubBlock = await l1.getBlockNumber({ cacheTime: 0 });
   const [stateNonce, previousBlockNumber] = await Promise.all([
-    l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "stateNonces", args: [domainChainId], blockNumber: hubBlock })
+    l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "stateNonces", args: [domainChainId], blockNumber: hubBlock })
       .then((n) => BigInt(n)),
-    l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [domainChainId], blockNumber: hubBlock })
+    l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "domainBlockNumbers", args: [domainChainId], blockNumber: hubBlock })
       .then((n) => BigInt(n)),
   ]);
   if (height <= previousBlockNumber) {
@@ -413,7 +389,7 @@ export async function attestCheckpoint(args: {
     domainAnchor: checkpoint.anchor,
   });
   const hubNonce = BigInt(
-    await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "stateNonces", args: [checkpoint.domainChainId] }),
+    await l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "stateNonces", args: [checkpoint.domainChainId] }),
   );
   if (hubNonce !== checkpoint.stateNonce) {
     throw new Error(
@@ -422,7 +398,7 @@ export async function attestCheckpoint(args: {
   }
   const hubDigest = await l1.readContract({
     address: hub,
-    abi: HUB_CHECKPOINT_ABI,
+    abi: DOMAIN_HUB_ABI,
     functionName: "stateTransitionDigest",
     args: [checkpoint.domainChainId, checkpoint.domainBlockNumber, checkpoint.blockHash, checkpoint.anchor],
   });
@@ -431,9 +407,9 @@ export async function attestCheckpoint(args: {
   }
 
   const attestedHeight = async () =>
-    BigInt(await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [checkpoint.domainChainId] }));
+    BigInt(await l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "domainBlockNumbers", args: [checkpoint.domainChainId] }));
   const hasVoted = (validator: Address) =>
-    l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "hasVotedFor", args: [digest, validator] });
+    l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "hasVotedFor", args: [digest, validator] });
 
   const submitted: Hex[] = [];
   for (const key of validatorKeys) {
@@ -446,13 +422,13 @@ export async function attestCheckpoint(args: {
       account,
       chain,
       address: hub,
-      abi: HUB_CHECKPOINT_ABI,
+      abi: DOMAIN_HUB_ABI,
       functionName: "submitStateSignature",
       args: [checkpoint.domainChainId, checkpoint.domainBlockNumber, checkpoint.blockHash, checkpoint.anchor, signature],
     } as const;
     const [votes, quorum, estimate] = await Promise.all([
-      l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "stateVotes", args: [digest] }),
-      l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "quorums", args: [checkpoint.domainChainId] }),
+      l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "stateVotes", args: [digest] }),
+      l1.readContract({ address: hub, abi: DOMAIN_HUB_ABI, functionName: "quorums", args: [checkpoint.domainChainId] }),
       l1.estimateContractGas(request),
     ]);
     // The estimate covers advancing the hub only if this vote is the one that completes the quorum.
