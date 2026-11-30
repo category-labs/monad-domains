@@ -6,8 +6,10 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "generate:abis": "forge build --root .. && node scripts/generate-abis.mjs",
+    "prepare": "forge build --root .. --quiet && node scripts/declare-abis.mjs",
+    "pretest": "npm run prepare",
     "test": "tsx --test test/*.test.ts",
+    "pretypecheck": "npm run prepare",
     "typecheck": "tsc --noEmit",
     "setup": "tsx src/setup-cli.ts",
     "sequence": "tsx src/sequence-cli.ts",

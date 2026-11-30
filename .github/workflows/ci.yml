@@ -28,11 +28,6 @@ jobs:
       - name: Build
         run: forge build --sizes
 
-      - name: Check TypeScript ABIs
-        run: |
-          node offchain/scripts/generate-abis.mjs
-          git diff --exit-code -- offchain/src/abis.ts
-
       - name: Test
         run: forge test -vvv
 
@@ -44,6 +39,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
 
       - name: Setup Node
         uses: actions/setup-node@v4
