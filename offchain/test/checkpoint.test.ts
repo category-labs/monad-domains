@@ -14,16 +14,15 @@ const hub = addr(1);
 const spoke = addr(2);
 const ids: Hex[] = Array.from({ length: 5 }, (_, i) => keccak256(toHex(`id-${i}`)));
 
-test("nextCheckpointHeight is the smallest scheduled slot above the hub's last attested height, once finalized", () => {
+test("nextCheckpointHeight is the first scheduled slot that covers the oldest unattested input, once finalized", () => {
+  assert.equal(nextCheckpointHeight(10n, 10n, 1000n, null), null);
   // Validators with different finality lags derive the same slot.
-  assert.equal(nextCheckpointHeight(0n, 10n, 34n), 10n);
-  assert.equal(nextCheckpointHeight(0n, 10n, 41n), 10n);
-  // A validator whose node has not finalized the slot waits rather than picking another.
-  assert.equal(nextCheckpointHeight(10n, 10n, 19n), null);
-  assert.equal(nextCheckpointHeight(10n, 10n, 20n), 20n);
-  // The rule only depends on the hub's attested height, even after an off-rule attestation.
-  assert.equal(nextCheckpointHeight(25n, 10n, 100n), 30n);
-  assert.throws(() => nextCheckpointHeight(0n, 0n, 1n), /positive/);
+  assert.equal(nextCheckpointHeight(10n, 10n, 74n, 7n), 70n);
+  assert.equal(nextCheckpointHeight(10n, 10n, 1000n, 7n), 70n);
+  // Not finalized yet, and already attested.
+  assert.equal(nextCheckpointHeight(10n, 10n, 69n, 7n), null);
+  assert.equal(nextCheckpointHeight(70n, 10n, 1000n, 7n), null);
+  assert.throws(() => nextCheckpointHeight(0n, 0n, 1n, 1n), /positive/);
 });
 
 test("batchRoot is zero for an empty batch and the merkle root otherwise", () => {

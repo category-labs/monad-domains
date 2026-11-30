@@ -58,7 +58,7 @@ Everything that enters a domain is pushed by the protocol from L1 events.
 
 ## Checkpoint attestation
 
-Validators attest checkpoints on a schedule. The hub accepts a checkpoint height that is a multiple of the domain's `checkpointInterval`, above the hub's last attested height. For a new domain that height starts at the last such multiple below the registering L1 block, so the first checkpoint covers that block.
+Validators attest checkpoints on a schedule. The hub accepts a checkpoint height that is a multiple of the domain's `checkpointInterval`, above the hub's last attested height. Validators attest the first such height that covers the oldest input in the queue, so a domain without new inputs is not attested. For a new domain that height starts at the last such multiple below the registering L1 block, so the first checkpoint covers that block.
 
 Each validator signs the EIP-712 digest the hub defines, with domain `{name: "MonadDomainHub", version: "1", chainId: l1ChainId, verifyingContract: hub}` and the struct
 
