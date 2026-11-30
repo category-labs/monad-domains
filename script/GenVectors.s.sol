@@ -3,13 +3,15 @@ pragma solidity ^0.8.24;
 
 import {Script, console} from "forge-std/Script.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {InputQueue} from "../src/libraries/InputQueue.sol";
 import {MessageLib} from "../src/libraries/MessageLib.sol";
 import {MerkleTreeLib} from "../test/helpers/MerkleTreeLib.sol";
 import {DomainHub} from "../src/DomainHub.sol";
 
 /// @notice Prints the conformance vectors `offchain/test/conformance.test.ts` pins: message
-/// hashes, merkle roots and proofs, and the domain message ID and EIP-712 state transition
-/// digest of a hub deployed at a known chain id. Run with `forge script script/GenVectors.s.sol`.
+/// hashes, merkle roots and proofs, the domain message ID and EIP-712 state transition
+/// digest of a hub deployed at a known chain id, and the slot of an input queue's state. Run
+/// with `forge script script/GenVectors.s.sol`.
 contract GenVectors is Script {
     uint64 internal constant VECTOR_CHAIN_ID = 31337;
     uint64 internal constant VECTOR_DOMAIN = 7777;
@@ -93,5 +95,9 @@ contract GenVectors is Script {
         // Payload of the hub's encryption public key message.
         console.log("keccak256(encodeEncryptionPubKey(8888, keccak256('encryption public key')))");
         console.logBytes32(keccak256(MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"))));
+
+        // Slot of the state word of a domain's input queue.
+        console.log("input queue state slot of domain", VECTOR_DOMAIN);
+        console.logBytes32(bytes32(InputQueue.base(VECTOR_DOMAIN) + InputQueue.STATE));
     }
 }

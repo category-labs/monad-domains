@@ -1,7 +1,7 @@
 import { createPublicClient, createWalletClient, http, type Address, type Chain, type Hex, type PublicClient, type WalletClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { DOMAIN_SPOKE, domainTransportFor, fetchL1Chain } from "./chain.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight } from "./checkpoint.js";
+import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
 import { relayPending, type RelayConfig, type RelayState } from "./relay.js";
 
 /**
@@ -98,14 +98,15 @@ export class DomainRelayer {
 
         // A domain that fell behind catches up one checkpoint after the other.
         for (;;) {
-          const [lastAttested, interval] = await Promise.all([
+          const [lastAttested, interval, oldestPeriod] = await Promise.all([
             l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [chainId] }),
             l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [chainId] }),
+            oldestUnattestedPeriod(l1, hub, chainId),
           ]);
           if (interval === 0n) throw new Error(`domain ${chainId} is not registered on ${hub}`);
           domain.status.attestedHeight = lastAttested.toString();
           const finalized = await l1.getBlock({ blockTag: "finalized" });
-          const height = nextCheckpointHeight(BigInt(lastAttested), BigInt(interval), finalized.number);
+          const height = nextCheckpointHeight(BigInt(lastAttested), BigInt(interval), finalized.number, oldestPeriod);
           if (height === null || validatorKeys.length === 0) break;
           const checkpoint = await buildCheckpoint({ l1, domain: client, hub, spoke: domain.spoke, domainChainId: chainId, height });
           const result = await attestCheckpoint({ l1, submitter, chain, hub, checkpoint, validatorKeys });

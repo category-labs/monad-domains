@@ -95,6 +95,8 @@ export {
   domainBlockAt,
   domainMessageCountAt,
   nextCheckpointHeight,
+  oldestUnattestedPeriod,
+  inputQueueStateSlot,
   buildCheckpoint,
   attestCheckpoint,
   type StateTransition,

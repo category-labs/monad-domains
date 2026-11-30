@@ -1,8 +1,11 @@
 import {
   BlockNotFoundError,
+  encodeAbiParameters,
   hashTypedData,
+  keccak256,
   parseAbi,
   serializeSignature,
+  toHex,
   zeroHash,
   type Address,
   type Chain,
@@ -21,8 +24,8 @@ import type { MessageContext } from "./message.js";
  * interval and above the hub's last attested height. Every validator derives the same
  * proposal from the hub's state and the domain's state, and signs it independently:
  *
- *   - `H`: the smallest scheduled height above the hub's last attested one, attested once the
- *     validator's own node has finalized it (`nextCheckpointHeight`);
+ *   - `H`: the first scheduled height that covers the oldest unattested input, attested once
+ *     the validator's own node has finalized it (`nextCheckpointHeight`);
  *   - `blockHash`: the hash of the domain's last block as of `H` (`getDomainHeader`);
  *   - `anchor`: the Merkle root of the domain-origin messages recorded since the previous
  *     checkpoint `P`, i.e. over the spoke's message ids with nonce in `[count(P), count(H))`,
@@ -266,16 +269,36 @@ export function batchRoot(ids: readonly Hex[]): Hex {
 // Schedule
 // ---------------------------------------------------------------------------
 
+/** Slot of the state word of a domain's input queue in the hub's storage: see `InputQueue.sol`. */
+export function inputQueueStateSlot(domainChainId: bigint): Hex {
+  const base = BigInt(keccak256(encodeAbiParameters(
+    [{ type: "uint64" }, { type: "string" }], [domainChainId, "monad.domains.input-queue"],
+  ))) & ~0x7fn;
+  return toHex(base + 1n, { size: 32 });
+}
+
+/** The checkpoint period of the oldest input no checkpoint covers yet; null if there is none. */
+export async function oldestUnattestedPeriod(l1: PublicClient, hub: Address, domainChainId: bigint): Promise<bigint | null> {
+  const word = BigInt((await l1.getStorageAt({ address: hub, slot: inputQueueStateSlot(domainChainId) })) ?? "0x0");
+  const mask = (1n << 64n) - 1n;
+  const head = word & mask;
+  const tail = (word >> 64n) & mask;
+  return head === tail ? null : (word >> 128n) & mask;
+}
+
 /**
- * The height a validator attests next: the smallest multiple of `interval` above the hub's
- * `lastAttested` height, once `finalizedHeight` has reached it; null until then. A function
- * of hub state alone, so validators that run at different moments or with different finality
- * lags still sign the same proposal. A domain that fell behind catches up one slot per round.
+ * The height a validator attests next: the first multiple of `interval` that covers the
+ * oldest unattested input, in period `oldestPeriod`, once `finalizedHeight` has reached it;
+ * null until then, and when there is no such input. A function of hub state alone, so
+ * validators that run at different moments still sign the same proposal.
  */
-export function nextCheckpointHeight(lastAttested: bigint, interval: bigint, finalizedHeight: bigint): bigint | null {
+export function nextCheckpointHeight(
+  lastAttested: bigint, interval: bigint, finalizedHeight: bigint, oldestPeriod: bigint | null,
+): bigint | null {
   if (interval <= 0n) throw new Error("checkpoint: interval must be positive");
-  const next = (lastAttested / interval + 1n) * interval;
-  return next <= finalizedHeight ? next : null;
+  if (oldestPeriod === null) return null;
+  const height = oldestPeriod * interval;
+  return lastAttested < height && height <= finalizedHeight ? height : null;
 }
 
 // ---------------------------------------------------------------------------

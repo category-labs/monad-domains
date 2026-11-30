@@ -64,12 +64,15 @@ Programmatic equivalents are exported (`generateEncryptionKeyFiles`, `encryption
 
 ## Checkpoints
 
-Validators attest the domain on a schedule: at every L1 height that is a multiple of the
-domain's checkpoint interval, each validator reads the hash of the domain's last block there and the root
-of the domain-origin messages recorded since the previous checkpoint, signs the hub's EIP-712
-`StateTransition` digest and submits it. `npm run checkpoint` (`src/checkpoint-cli.ts`) is one
-such pass, or with `POLL_INTERVAL_MS` a process that attests every checkpoint as it comes due;
-`src/checkpoint.ts` exports the pieces (`nextCheckpointHeight`, `buildCheckpoint`,
+Validators attest the domain on a schedule: a checkpoint is an L1 height that is a multiple of
+the domain's checkpoint interval, and the one that is due is the first that covers the oldest
+input no checkpoint covers yet. A domain without new inputs is not attested. For a checkpoint,
+each validator reads the hash of the domain's last block there and the root of the
+domain-origin messages recorded since the previous checkpoint, signs the hub's EIP-712
+`StateTransition` digest and submits it.
+`npm run checkpoint` (`src/checkpoint-cli.ts`) is one such pass, or with `POLL_INTERVAL_MS` a
+process that attests every checkpoint as it comes due; `src/checkpoint.ts` exports the pieces
+(`oldestUnattestedPeriod`, `nextCheckpointHeight`, `buildCheckpoint`,
 `stateTransitionDigest`, `attestCheckpoint`). Every validator runs it independently with its
 own key; the hub advances once a quorum signed the same proposal.
 

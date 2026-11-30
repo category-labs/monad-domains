@@ -1,12 +1,13 @@
 import { createPublicClient, createWalletClient, http, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { DOMAIN_SPOKE, domainTransportFor, fetchL1Chain } from "./chain.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight } from "./checkpoint.js";
+import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
 
 /**
- * One validator pass: derive the next scheduled checkpoint from the finalized domain state
- * and attest it onto the hub. Every validator runs this independently with its own key; the
- * hub advances once a quorum signed the same proposal.
+ * One validator pass: derive the checkpoint that is due from the finalized domain state and
+ * attest it onto the hub. None is due while the hub holds no unattested input. Every validator
+ * runs this independently with its own key; the hub advances once a quorum signed the same
+ * proposal.
  *
  *   L1_RPC_URL=...            \
  *   HUB_ADDRESS=0x...         \
@@ -16,7 +17,7 @@ import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHe
  *   [SPOKE_ADDRESS=0x...]     \  # the DomainSpoke on the domain; default is the genesis spoke
  *   VALIDATOR_KEYS=0x..,0x..  \  # keys that sign; usually one
  *   SUBMITTER_KEY=0x...       \  # L1 account that pays for submitStateSignature
- *   [CHECKPOINT_HEIGHT=...]   \  # attest this exact height instead of the next scheduled one
+ *   [CHECKPOINT_HEIGHT=...]   \  # attest this exact height instead of the one that is due
  *   [POLL_INTERVAL_MS=...]    \  # keep running: attest every checkpoint that is due, then
  *                             \  # look again after this long; default is a single pass
  *     npm run checkpoint
@@ -49,16 +50,17 @@ async function main() {
 
   /** Attests the next checkpoint that is due. Returns whether the hub advanced to it. */
   const pass = async (): Promise<boolean> => {
-    const [lastAttested, interval] = await Promise.all([
+    const [lastAttested, interval, oldestPeriod] = await Promise.all([
       l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [domainChainId] }),
       l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [domainChainId] }),
+      oldestUnattestedPeriod(l1, hub, domainChainId),
     ]);
     if (interval === 0n) throw new Error(`checkpoint: domain ${domainChainId} is not registered on ${hub}`);
     const finalized = await l1.getBlock({ blockTag: "finalized" });
 
     const height = process.env.CHECKPOINT_HEIGHT
       ? BigInt(process.env.CHECKPOINT_HEIGHT)
-      : nextCheckpointHeight(BigInt(lastAttested), BigInt(interval), finalized.number);
+      : nextCheckpointHeight(BigInt(lastAttested), BigInt(interval), finalized.number, oldestPeriod);
     if (height === null) {
       if (pollIntervalMs === undefined) {
         console.log(`nothing to attest: last attested ${lastAttested}, interval ${interval}, finalized ${finalized.number}`);
