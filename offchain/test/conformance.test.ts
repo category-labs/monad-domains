@@ -28,21 +28,21 @@ function vectorMessage(i: number): Message {
   };
 }
 
-const EXPECTED_LEAVES: Hex[] = [
+const EXPECTED_LEAVES = [
   "0x5f9026553b479ab6c7f6634745aafb4b320183912787adc801e2b85d4ccdefc2",
   "0x4e7dd7d1a45c3d0c283bd8874f54593128978f924c6f2a1cad2e6abac8efb487",
   "0xe099960fbea6b5751bd0210e723748e7f24896cc9b95bec55c10d485068b1b90",
   "0xec5fd527abb2f61f8d723e20faf304273ff0008d7b14db82eafcc7f4eb5e93d0",
   "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15"
-];
+] as const satisfies readonly Hex[];
 
-const EXPECTED_ROOTS: Hex[] = [
+const EXPECTED_ROOTS = [
   "0x5f9026553b479ab6c7f6634745aafb4b320183912787adc801e2b85d4ccdefc2",
   "0x264718a72384f78611e6e995979382477d986cace07e7ddb632732d81232131c",
   "0xf33db6dfaad9d1ad78d4f408cf972587d2c885b774e7bde4959345b04f0fb8f9",
   "0xb9d10b8e3cddb9737ed70140f7d307cb1ca20a6e6f1fb73532cfd852e4937921",
   "0x2aca8eb7e9cd1ffdadf270fce3bce105093e15369396f498edbd8bf0cb673056"
-];
+] as const satisfies readonly Hex[];
 
 const EXPECTED_PROOFS: Hex[][] = [
   [
@@ -92,26 +92,26 @@ test("every generated proof verifies against the root (sizes 1..9)", () => {
   for (let n = 1; n <= 9; n++) {
     const leaves = Array.from({ length: n }, (_, i) => keccak256(toHex(`leaf-${n}-${i}`)));
     const r = root(leaves);
-    for (let i = 0; i < n; i++) {
-      assert.ok(verify(getProof(leaves, i), r, leaves[i]!), `proof ${i}/${n} must verify`);
+    for (const [i, leaf] of leaves.entries()) {
+      assert.ok(verify(getProof(leaves, i), r, leaf), `proof ${i}/${n} must verify`);
     }
     assert.ok(!verify(getProof(leaves, 0), r, keccak256(toHex("not-a-leaf"))));
   }
 });
 
 test("proveMessage builds a proof consumable against the batch anchor", () => {
-  const batch: RecordedMessage[] = Array.from({ length: 5 }, (_, i) => ({
+  const batch: RecordedMessage[] = EXPECTED_LEAVES.map((messageHash, i) => ({
     message: vectorMessage(i),
-    messageHash: EXPECTED_LEAVES[i]!,
+    messageHash,
     blockNumber: 100n,
     logIndex: i,
   }));
 
-  const { message, anchor, proof } = proveMessage(batch, EXPECTED_LEAVES[2]!);
+  const { message, anchor, proof } = proveMessage(batch, EXPECTED_LEAVES[2]);
   assert.equal(anchor, EXPECTED_ROOTS[4]);
   assert.deepEqual(proof, EXPECTED_PROOFS[2]);
   assert.equal(hashMessage(message), EXPECTED_LEAVES[2]);
-  assert.ok(verify(proof, anchor, EXPECTED_LEAVES[2]!));
+  assert.ok(verify(proof, anchor, EXPECTED_LEAVES[2]));
 
   assert.throws(() => proveMessage(batch, keccak256(toHex("missing"))), /not in batch/);
 });
@@ -131,7 +131,7 @@ test("stateTransitionDigest matches DomainHub.stateTransitionDigest", () => {
       stateNonce: 0n,
       domainBlockNumber: 10n,
       newBlockHash: keccak256(toHex("block hash")),
-      domainAnchor: EXPECTED_ROOTS[4]!,
+      domainAnchor: EXPECTED_ROOTS[4],
     },
   );
   assert.equal(digest, "0xd77443a084ac6dc2079c8be19b955cef936d23dd7b67c590f798896f20732f6f");

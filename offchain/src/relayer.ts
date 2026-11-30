@@ -131,7 +131,7 @@ export class DomainRelayer {
         }
         domain.status.lastError = null;
       } catch (error) {
-        const message = error instanceof Error ? error.message.split("\n")[0]! : String(error);
+        const message = error instanceof Error ? (error.message.split("\n", 1)[0] ?? "") : String(error);
         if (message !== domain.status.lastError) this.log(`relayer: domain ${chainId}: ${message}`);
         domain.status.lastError = message;
       }

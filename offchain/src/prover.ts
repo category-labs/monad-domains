@@ -202,6 +202,7 @@ export async function fetchDomainBatch(
   const expected = batch.toNonce - batch.fromNonce;
   if (expected <= 0n) return [];
   const { maxLogRange = DEFAULT_MAX_LOG_RANGE, scanFromBlock = 0n, idPageSize } = options;
+  // biome-ignore lint/complexity/useMathMinMax: Math.max cannot compare bigint block numbers.
   const firstBlock = batch.firstDomainBlock > scanFromBlock ? batch.firstDomainBlock : scanFromBlock;
   const recorded: RecordedMessage<DomainMessage>[] = [];
   for (const range of logRanges(firstBlock, batch.lastDomainBlock, maxLogRange)) {
@@ -214,12 +215,12 @@ export async function fetchDomainBatch(
     throw new Error(`prover: batch [${batch.fromNonce}, ${batch.toNonce}) has ${inRange.length} events, expected ${expected}`);
   }
   const stateIds = await fetchDomainMessageIds(domain, spoke, batch.fromNonce, batch.toNonce, batch.lastDomainBlock, idPageSize);
-  for (let i = 0; i < inRange.length; i++) {
+  for (const [i, entry] of inRange.entries()) {
     const nonce = batch.fromNonce + BigInt(i);
-    if (inRange[i]!.message.sourceNonce !== nonce) {
+    if (entry.message.sourceNonce !== nonce) {
       throw new Error(`prover: batch is missing nonce ${nonce}`);
     }
-    if (inRange[i]!.messageHash.toLowerCase() !== stateIds[i]!.toLowerCase()) {
+    if (entry.messageHash.toLowerCase() !== stateIds[i]?.toLowerCase()) {
       throw new Error(`prover: event id for nonce ${nonce} differs from the spoke's stored id ${stateIds[i]}`);
     }
   }
@@ -290,10 +291,11 @@ export async function fetchBatches(
   const updates = (await fetchAttestations(l1, hub, domainChainId, range, options)).filter(
     (update) => update.stateNonce >= nextStateNonce,
   );
-  if (updates.length > 0 && updates[0]!.stateNonce !== nextStateNonce) {
+  const [firstUpdate] = updates;
+  if (firstUpdate && firstUpdate.stateNonce !== nextStateNonce) {
     throw new Error(
       `prover: scan range starts after the checkpoint with state nonce ${nextStateNonce} ` +
-        `(first state nonce seen: ${updates[0]!.stateNonce})`,
+        `(first state nonce seen: ${firstUpdate.stateNonce})`,
     );
   }
   const batches: DomainBatch[] = [];
@@ -349,9 +351,10 @@ export async function findBatchForNonce(
 export function proveMessage<T>(batch: readonly RecordedMessage<T>[], messageHash: Hex): MessageProof<T> {
   const leaves = batch.map((m) => m.messageHash);
   const index = leaves.findIndex((h) => h.toLowerCase() === messageHash.toLowerCase());
-  if (index === -1) throw new Error(`prover: message ${messageHash} not in batch`);
+  const entry = batch[index];
+  if (!entry) throw new Error(`prover: message ${messageHash} not in batch`);
   return {
-    message: batch[index]!.message,
+    message: entry.message,
     anchor: root(leaves),
     proof: getProof(leaves, index),
   };

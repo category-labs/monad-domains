@@ -93,7 +93,10 @@ function domainClient(
     readContract: async (request: { functionName: string; args?: [bigint]; blockNumber: bigint }) => {
       calls.push(request);
       if (request.functionName === "domainMessageCount") return count;
-      if (request.functionName === "domainMessageIds") return ids[Number(request.args![0])] ?? zeroHash;
+      if (request.functionName === "domainMessageIds") {
+        assert.ok(request.args);
+        return ids[Number(request.args[0])] ?? zeroHash;
+      }
       throw new Error(`unexpected domain read ${request.functionName}`);
     },
   } as unknown as PublicClient;
@@ -103,7 +106,7 @@ test("domainBlockAt reads the hub's latest domain block as of an L1 height", asy
   const calls: Record<string, unknown>[] = [];
   const l1 = hubClient(0n, 0n, { "10": [9n, 4n] }, calls);
   assert.deepEqual(await domainBlockAt(l1, hub, 7777n, 10n), { number: 4n, l1BlockNumber: 9n });
-  assert.equal(calls[0]!.blockNumber, 10n, "the hub is read at the L1 height itself");
+  assert.equal(calls[0]?.blockNumber, 10n, "the hub is read at the L1 height itself");
   assert.equal(await domainBlockAt(l1, hub, 7777n, 5n), null, "the domain is not registered yet");
 });
 
@@ -113,7 +116,8 @@ test("getDomainHeader serves the block the hub names, once the client executed i
   const source = (domain: PublicClient) => ({ l1, domain, hub, domainChainId: 7777n });
 
   const header = await getDomainHeader(source(domainClient(0n, stateRoot, { "4": 9n })), 10n);
-  assert.deepEqual([header!.number, header!.l1BlockNumber, header!.stateRoot, header!.timestamp], [4n, 9n, stateRoot, l1Timestamp(9n)]);
+  assert.ok(header);
+  assert.deepEqual([header.number, header.l1BlockNumber, header.stateRoot, header.timestamp], [4n, 9n, stateRoot, l1Timestamp(9n)]);
   assert.equal(await getDomainHeader(source(domainClient(0n, stateRoot)), 5n), null, "not registered at that height");
   await assert.rejects(getDomainHeader(source(domainClient(0n, stateRoot, { "3": 8n })), 10n), /has not executed block 4/);
   // A block with that number that was derived from another L1 block belongs to another chain.

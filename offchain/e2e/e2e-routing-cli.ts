@@ -13,6 +13,7 @@ import {
   zeroHash,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { retry } from "./retry.js";
 import { loadArtifact } from "../src/artifacts.js";
 import { fetchL1Chain } from "../src/chain.js";
 import { setupDomain } from "../src/setup.js";
@@ -20,9 +21,7 @@ import { readDomainGasPrice, sequenceTransaction } from "../src/sequence.js";
 import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI } from "../src/checkpoint.js";
 import {
   decodeDomainMessage,
-  type DomainMessage,
   type MessageContext,
-  type MessagePlaintext,
 } from "../src/message.js";
 import {
   ENCRYPTED_MESSAGE_RECORDED_EVENT,
@@ -76,24 +75,6 @@ function step(label: string) {
   console.log(`\n=== ${label} ===`);
 }
 
-async function retry<T>(label: string, fn: () => Promise<T>, predicate: (v: T) => boolean, timeoutMs = 60_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  for (;;) {
-    try {
-      const value = await fn();
-      if (predicate(value)) return value;
-      lastError = new Error(`predicate not satisfied (last value: ${String(value)})`);
-    } catch (error) {
-      lastError = error;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`timeout waiting for ${label}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-}
-
 async function waitForDomainTx(domain: PublicClient, hash: Hex, label: string) {
   const receipt = await retry(
     `${label} domain receipt`,
@@ -101,9 +82,9 @@ async function waitForDomainTx(domain: PublicClient, hash: Hex, label: string) {
     (r) => r !== null,
     90_000,
   );
-  if (receipt!.status !== "success") throw new Error(`${label}: domain transaction reverted (hash ${hash})`);
-  console.log(`  domain receipt ok: ${label} (block ${receipt!.blockNumber}, gasUsed ${receipt!.gasUsed})`);
-  return receipt!;
+  if (receipt.status !== "success") throw new Error(`${label}: domain transaction reverted (hash ${hash})`);
+  console.log(`  domain receipt ok: ${label} (block ${receipt.blockNumber}, gasUsed ${receipt.gasUsed})`);
+  return receipt;
 }
 
 /** `<chain id>.<EIP-712 signature over DomainAccessToken(uint64 chainId)>`, the domain route's access token. */
@@ -227,37 +208,35 @@ async function main() {
   // -------------------------------------------------------------------------
   step("4. alice records two messages for B on spoke A, sealed by A's encryption precompile");
   // -------------------------------------------------------------------------
-  const sends: { label: string; plaintext: MessagePlaintext }[] = [
-    { label: "sendDomainMessage(B, receiver, 0x01)", plaintext: { from: alice.address, to: receiver, data: PAYLOAD_FIRST } },
-    { label: "sendDomainMessage(B, receiver, 0x5ec2e7)", plaintext: { from: alice.address, to: receiver, data: PAYLOAD_SECOND } },
-  ];
-  const recorded: { message: DomainMessage; messageId: Hex; plaintext: MessagePlaintext; blockNumber: bigint }[] = [];
-  for (const send of sends) {
+  const record = async (data: Hex) => {
+    const label = `sendDomainMessage(B, receiver, ${data})`;
+    const plaintext = { from: alice.address, to: receiver, data };
     const seq = await sequenceTransaction({
       l1RpcUrl: L1_RPC_URL, hub, domainChainId: DOMAIN_A, senderKey: ALICE_KEY, to: spokeA,
-      data: encodeFunctionData({ abi: spokeArt.abi, functionName: "sendDomainMessage", args: [DOMAIN_B, send.plaintext.to, send.plaintext.data, zeroHash] }), // a domain destination takes no salt
+      data: encodeFunctionData({ abi: spokeArt.abi, functionName: "sendDomainMessage", args: [DOMAIN_B, plaintext.to, plaintext.data, zeroHash] }), // a domain destination takes no salt
       gas: 500_000n,
       nonce: await domainA.getTransactionCount({ address: alice.address }),
     });
-    const receipt = await waitForDomainTx(domainA, seq.domainTxHash, send.label);
+    const receipt = await waitForDomainTx(domainA, seq.domainTxHash, label);
     const [log] = parseEventLogs({ abi: spokeArt.abi, eventName: "DomainMessageRecorded", logs: receipt.logs });
     const args = log?.args as { messageId?: Hex; message?: Hex } | undefined;
-    if (!args?.messageId || !args.message) throw new Error(`${send.label}: no DomainMessageRecorded log in the domain receipt`);
+    if (!args?.messageId || !args.message) throw new Error(`${label}: no DomainMessageRecorded log in the domain receipt`);
     const message = decodeDomainMessage(args.message);
-    if (message.sourceChainId !== DOMAIN_A || message.destinationChainId !== DOMAIN_B) throw new Error(`${send.label}: unexpected envelope origin/destination`);
+    if (message.sourceChainId !== DOMAIN_A || message.destinationChainId !== DOMAIN_B) throw new Error(`${label}: unexpected envelope origin/destination`);
     if (message.from !== zeroAddress || message.to !== zeroAddress) {
-      throw new Error(`${send.label}: expected a sealed envelope naming nobody, got from ${message.from} to ${message.to}`);
+      throw new Error(`${label}: expected a sealed envelope naming nobody, got from ${message.from} to ${message.to}`);
     }
-    if (message.data === "0x") throw new Error(`${send.label}: envelope carries no ciphertext`);
-    recorded.push({ message, messageId: args.messageId, plaintext: send.plaintext, blockNumber: receipt.blockNumber });
+    if (message.data === "0x") throw new Error(`${label}: envelope carries no ciphertext`);
     console.log(`  recorded nonce ${message.sourceNonce} (${(message.data.length - 2) / 2}-byte ciphertext, no sender or target)`);
-  }
+    return { message, messageId: args.messageId, plaintext, blockNumber: receipt.blockNumber };
+  };
+  const recorded = [await record(PAYLOAD_FIRST), await record(PAYLOAD_SECOND)] as const;
 
   // -------------------------------------------------------------------------
   step("5. validator attests A's next scheduled checkpoint (anchors the batch)");
   // -------------------------------------------------------------------------
   const interval = BigInt(await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [DOMAIN_A] }));
-  const lastBlock = recorded[recorded.length - 1]!.blockNumber;
+  const lastBlock = recorded[1].blockNumber;
   const checkpointHeight = ((lastBlock + interval - 1n) / interval) * interval;
   await retry(`L1 block ${checkpointHeight} finalized`, () => l1.getBlock({ blockTag: "finalized" }).then((b) => b.number), (f) => f >= checkpointHeight, 120_000);
   const checkpoint = await buildCheckpoint({ l1, domain: domainA, hub, spoke: spokeA, domainChainId: DOMAIN_A, height: checkpointHeight });
@@ -273,13 +252,12 @@ async function main() {
   // -------------------------------------------------------------------------
   const located = await retry(
     "attested batch",
-    async () => findBatchForNonce(l1, domainA, hub, spokeA, DOMAIN_A, recorded[0]!.message.sourceNonce, { fromBlock: hubDeployBlock, toBlock: await l1.getBlockNumber() }),
+    async () => findBatchForNonce(l1, domainA, hub, spokeA, DOMAIN_A, recorded[0].message.sourceNonce, { fromBlock: hubDeployBlock, toBlock: await l1.getBlockNumber() }),
     (b) => b !== null,
   );
-  const batch = await fetchDomainBatch(domainA, spokeA, located!, context, { scanFromBlock: hubDeployBlock });
-  const deliveryNonces: bigint[] = [];
+  const batch = await fetchDomainBatch(domainA, spokeA, located, context, { scanFromBlock: hubDeployBlock });
   // The relayer pays for B's delivery of each routed message.
-  for (const entry of recorded) {
+  async function relay(entry: (typeof recorded)[number]) {
     const proof = proveMessage(batch, entry.messageId);
     if (proof.anchor !== checkpoint.anchor) throw new Error(`rebuilt anchor ${proof.anchor} differs from the attested ${checkpoint.anchor}`);
     const receipt = await confirm(
@@ -294,15 +272,17 @@ async function main() {
     const sealed = parseEventLogs({ abi: hubArt.abi, eventName: "EncryptedMessageRecorded", logs: receipt.logs });
     const routedArgs = routed[0]?.args as { destinationChainId?: bigint; deliveryNonce?: bigint } | undefined;
     if (routed.length !== 1 || routedArgs?.destinationChainId !== DOMAIN_B || routedArgs.deliveryNonce === undefined) throw new Error("expected one DomainMessageRouted to B");
-    deliveryNonces.push(routedArgs.deliveryNonce);
-    if (plain.length !== 0 || sealed.length !== 1) throw new Error(`route emitted ${plain.length} plaintext and ${sealed.length} encrypted events`);
-    const args = sealed[0]!.args as { domainChainId: bigint; sourceChainId: bigint; sourceNonce: bigint; ciphertext: Hex; nonce: bigint };
+    const [sealedLog] = sealed;
+    if (plain.length !== 0 || sealed.length !== 1 || !sealedLog) throw new Error(`route emitted ${plain.length} plaintext and ${sealed.length} encrypted events`);
+    const args = sealedLog.args as { domainChainId: bigint; sourceChainId: bigint; sourceNonce: bigint; ciphertext: Hex; nonce: bigint };
     if (args.domainChainId !== DOMAIN_B || args.sourceChainId !== DOMAIN_A || args.sourceNonce !== entry.message.sourceNonce) {
       throw new Error("EncryptedMessageRecorded carries the wrong origin");
     }
     if (args.ciphertext.toLowerCase() !== entry.message.data.toLowerCase() || args.nonce !== routedArgs.deliveryNonce) throw new Error("EncryptedMessageRecorded payload mismatch");
     console.log(`  delivery nonce ${args.nonce}: EncryptedMessageRecorded(B, A, source nonce ${args.sourceNonce}, ${(args.ciphertext.length - 2) / 2}-byte ciphertext)`);
+    return routedArgs.deliveryNonce;
   }
+  const deliveryNonces = [await relay(recorded[0]), await relay(recorded[1])] as const;
 
   // L1 view of B's inbox: two ciphertexts from domain A.
   // eth_getLogs can trail the receipt path by a few blocks, so poll until the last relay shows.
@@ -322,14 +302,14 @@ async function main() {
   // -------------------------------------------------------------------------
   step("7. B's client opens both ciphertexts and delivers them to the receiver");
   // -------------------------------------------------------------------------
-  const status = (index: number) =>
-    routedMessageDeliveryStatus(domainB, recorded[index]!.message, spokeB, deliveryNonces[index]!, recorded[index]!.plaintext);
-  for (const index of [0, 1]) {
+  const status = (index: 0 | 1) =>
+    routedMessageDeliveryStatus(domainB, recorded[index].message, spokeB, deliveryNonces[index], recorded[index].plaintext);
+  for (const index of [0, 1] as const) {
     const result = await retry(`delivery of message ${index} on B`, () => status(index), (s) => s !== "pending", 120_000);
     if (result !== "delivered") throw new Error(`message ${index} ${result}`);
   }
   const nextNonce = (await domainB.readContract({ address: spokeB, abi: spokeArt.abi, functionName: "nextL1Nonce" })) as bigint;
-  if (nextNonce !== deliveryNonces[1]! + 1n) throw new Error(`spoke B nextL1Nonce is ${nextNonce}, expected ${deliveryNonces[1]! + 1n}`);
+  if (nextNonce !== deliveryNonces[1] + 1n) throw new Error(`spoke B nextL1Nonce is ${nextNonce}, expected ${deliveryNonces[1] + 1n}`);
   console.log(`  delivered nonces ${deliveryNonces[0]} and ${deliveryNonces[1]} (nextL1Nonce ${nextNonce})`);
 
   const read = (fn: string) => domainB.readContract({ address: receiver, abi: receiverArt.abi, functionName: fn });

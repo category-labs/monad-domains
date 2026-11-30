@@ -175,6 +175,7 @@ await l1MessageDeliveryStatus(domain, deposit, SPOKE_ADDRESS);
 npm install
 npm test          # unit tests, including conformance vectors from script/GenVectors.s.sol
 npm run typecheck
+npm run lint
 npm run e2e:bridge   # token bridge domain A -> L1 -> domain B against a two-domain devnet
 npm run e2e          # deposit, withdrawal, access control and log access; expects a /domain/<id> route on the L1 RPC
 npm run e2e:routing  # sealed domain -> domain route; needs a client that has the encryption precompile

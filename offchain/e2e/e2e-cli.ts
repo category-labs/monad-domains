@@ -15,6 +15,7 @@ import {
   zeroAddress,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { retry } from "./retry.js";
 import { loadArtifact } from "../src/artifacts.js";
 import { fetchL1Chain } from "../src/chain.js";
 import { setupDomain } from "../src/setup.js";
@@ -104,24 +105,6 @@ function step(label: string) {
   console.log(`\n=== ${label} ===`);
 }
 
-async function retry<T>(label: string, fn: () => Promise<T>, predicate: (v: T) => boolean, timeoutMs = 60_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  for (;;) {
-    try {
-      const value = await fn();
-      if (predicate(value)) return value;
-      lastError = new Error(`predicate not satisfied (last value: ${String(value)})`);
-    } catch (error) {
-      lastError = error;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`timeout waiting for ${label}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-}
-
 /** `<chain id>.<EIP-712 signature over DomainAccessToken(uint64 chainId)>`, the domain route's access token. */
 async function domainAccessToken(key: Hex, chainId: bigint): Promise<string> {
   const signature = await privateKeyToAccount(key).signTypedData({
@@ -163,13 +146,12 @@ function domainAs(key: Hex): PublicClient {
 
 /** Waits until the domain has executed the sequenced transaction and returns its receipt. */
 async function domainReceipt(domain: PublicClient, hash: Hex, label: string) {
-  const receipt = await retry(
+  return retry(
     `${label} domain receipt`,
     async () => domain.getTransactionReceipt({ hash }).catch(() => null),
     (r) => r !== null,
     90_000,
   );
-  return receipt!;
 }
 
 /** Waits for the domain receipt of a sequenced transaction and asserts that it succeeded. */
@@ -317,7 +299,8 @@ async function main() {
   // -------------------------------------------------------------------------
   const tokenDeployHash = await aliceWallet.deployContract({ abi: tokenArt.abi, bytecode: tokenArt.bytecode });
   const tokenReceipt = await confirm(tokenDeployHash, "deploy TestERC20");
-  const token = tokenReceipt.contractAddress!;
+  const token = tokenReceipt.contractAddress;
+  if (!token) throw new Error("TestERC20 deployment receipt has no contract address");
   console.log("  TestERC20:", token);
 
   await confirm(
@@ -350,12 +333,11 @@ async function main() {
 
   // Off-chain listener: index the recorded L1 -> domain message from hub events.
   // eth_getLogs can lag the receipt path by a few blocks, so poll until the event shows up.
-  const depositBatch = await retry(
+  const [deposit] = await retry(
     "L1MessageRecorded event",
     async () => fetchL1Messages(l1, DOMAIN_CHAIN_ID, { fromBlock: hubDeployBlock, toBlock: await l1.getBlockNumber() }, hub),
-    (batch) => batch.length === 1,
+    (batch): batch is [typeof batch[number]] => batch.length === 1,
   );
-  const deposit = depositBatch[0]!;
   console.log(`  listener indexed L1MessageRecorded (nonce ${deposit.message.nonce}, hash ${deposit.messageHash})`);
 
   // Delivery is protocol-driven: the node derives a system transaction from the recorded
@@ -498,7 +480,6 @@ async function main() {
     (found) => found !== null,
     60_000,
   );
-  if (!batch) throw new Error("no attested batch covers the withdrawal message");
   const withdrawalBatch = await fetchDomainBatch(domain, spoke, batch, context, { scanFromBlock: hubDeployBlock });
   console.log(`  rebuilt batch [${batch.fromNonce}, ${batch.toNonce}) from blocks (${batch.fromBlock}, ${batch.toBlock}]`);
   const withdrawalProof = proveMessage(withdrawalBatch, messageId);
@@ -745,7 +726,7 @@ async function main() {
     fromBlock: logsFrom,
     toBlock: "latest",
   });
-  if (pinned.length !== 1 || pinned[0]!.args.value !== 7n) throw new Error(`bob's pinned query returned ${pinned.length} logs`);
+  if (pinned.length !== 1 || pinned[0]?.args.value !== 7n) throw new Error(`bob's pinned query returned ${pinned.length} logs`);
   console.log("  bob reads only the logToken Transfer that names him (topic pinning)");
 
   // The sender gets its receipt without the logs it may not read; the bloom covers the rest.

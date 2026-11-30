@@ -85,7 +85,8 @@ for (const [success, expected] of [
     } as unknown as PublicClient;
     assert.equal(await routedMessageDeliveryStatus(client, routed, spoke, 3n, plaintext), expected);
     assert.equal(queries.length, 1);
-    const query = queries[0]!;
+    const [query] = queries;
+    assert.ok(query);
     assert.deepEqual(query.args, { messageHash: hashMessage(domainDeliveryEnvelope(routed, 3n, plaintext)) });
     assert.equal(query.address, spoke);
     assert.equal(query.fromBlock, 0n);
@@ -148,7 +149,8 @@ test("fetchDomainBatch returns the attested nonce range in order and cross-check
   assert.ok(verify(proof, anchor, routeId));
 
   const calls = (client as unknown as { calls: Record<string, unknown>[] }).calls;
-  const logQuery = calls.find((c) => "event" in c)!;
+  const logQuery = calls.find((c) => "event" in c);
+  assert.ok(logQuery);
   assert.equal(logQuery.fromBlock, 10n, "events are scanned in domain blocks, after the previous checkpoint");
   assert.equal(logQuery.toBlock, 10n);
   const idReads = calls.filter((c) => c.functionName === "domainMessageIds");

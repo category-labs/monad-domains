@@ -23,7 +23,7 @@ export function loadArtifact(sourceFile: string, contractName: string): Artifact
     bytecode: { object?: Hex } | Hex;
   };
   const bytecode = (typeof json.bytecode === "string" ? json.bytecode : json.bytecode.object) as Hex | undefined;
-  if (!bytecode || !bytecode.startsWith("0x") || bytecode.length <= 2) {
+  if (!bytecode?.startsWith("0x") || bytecode.length <= 2) {
     throw new Error(`artifacts: no creation bytecode at ${path} — run \`forge build\` at the repo root`);
   }
   return { abi: json.abi, bytecode };

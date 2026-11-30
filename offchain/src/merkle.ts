@@ -15,21 +15,21 @@ function hashPair(a: Hex, b: Hex): Hex {
 
 function nextLayer(layer: Hex[]): Hex[] {
   const next: Hex[] = [];
-  for (let i = 0; i + 1 < layer.length; i += 2) {
-    next.push(hashPair(layer[i]!, layer[i + 1]!));
-  }
-  if (layer.length % 2 === 1) {
-    next.push(layer[layer.length - 1]!);
+  const nodes = layer.values();
+  for (const left of nodes) {
+    const right = nodes.next();
+    next.push(right.done ? left : hashPair(left, right.value));
   }
   return next;
 }
 
 /** Computes the root over `leaves` (the anchor value the protocol records). */
 export function root(leaves: readonly Hex[]): Hex {
-  if (leaves.length === 0) throw new Error("merkle: empty leaves");
   let layer = [...leaves];
   while (layer.length > 1) layer = nextLayer(layer);
-  return layer[0]!;
+  const [hash] = layer;
+  if (hash === undefined) throw new Error("merkle: empty leaves");
+  return hash;
 }
 
 /** Generates the merkle path for `leaves[index]`, verifiable on-chain with OZ `MerkleProof`. */
@@ -38,8 +38,8 @@ export function getProof(leaves: readonly Hex[], index: number): Hex[] {
   const proof: Hex[] = [];
   let layer = [...leaves];
   while (layer.length > 1) {
-    const sibling = index ^ 1;
-    if (sibling < layer.length) proof.push(layer[sibling]!);
+    const sibling = layer[index ^ 1];
+    if (sibling !== undefined) proof.push(sibling);
     // A promoted odd node keeps its position (last, even index) and moves to
     // index/2 in the next layer, same as a hashed pair.
     index = Math.floor(index / 2);

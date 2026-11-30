@@ -7,6 +7,7 @@
   "main": "src/index.ts",
   "scripts": {
     "test": "tsx --test test/*.test.ts",
+    "lint": "biome lint --error-on-warnings src test e2e",
     "typecheck": "tsc --noEmit",
     "setup": "tsx src/setup-cli.ts",
     "sequence": "tsx src/sequence-cli.ts",
@@ -23,6 +24,7 @@
     "viem": "^2.21.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@types/node": "^20.14.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
