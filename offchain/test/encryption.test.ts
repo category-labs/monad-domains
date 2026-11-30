@@ -8,7 +8,11 @@ import {
   encryptTransaction,
   generateEncryptionKeyPair,
 } from "../src/encryption.js";
-import { encryptionPubKeyFromPem, encryptionSecretKeyFromPem, encryptionSecretKeyToPem } from "../src/encryption-key.js";
+import {
+  encryptionPubKeyFromPem,
+  encryptionSecretKeyFromPem,
+  encryptionSecretKeyToPem,
+} from "../src/encryption-key.js";
 
 /**
  * Behavioural tests for domain-transaction encryption. The ciphertext built here is the
@@ -99,9 +103,7 @@ test("encryption is randomized", async () => {
 
 test("a tampered ciphertext fails to authenticate", async () => {
   const { publicKey, secretKey } = await generateEncryptionKeyPair();
-  const ciphertext = hexToBytes(
-    await encryptTransaction(publicKey, DOMAIN_CHAIN_ID, await signDomainTransaction()),
-  );
+  const ciphertext = hexToBytes(await encryptTransaction(publicKey, DOMAIN_CHAIN_ID, await signDomainTransaction()));
 
   const corrupted = Uint8Array.from(ciphertext);
   const lastByte = corrupted.length - 1;
@@ -115,11 +117,7 @@ test("a tampered ciphertext fails to authenticate", async () => {
 test("only the domain encryption secret key opens the ciphertext", async () => {
   const domain = await generateEncryptionKeyPair();
   const stranger = await generateEncryptionKeyPair();
-  const ciphertext = await encryptTransaction(
-    domain.publicKey,
-    DOMAIN_CHAIN_ID,
-    await signDomainTransaction(),
-  );
+  const ciphertext = await encryptTransaction(domain.publicKey, DOMAIN_CHAIN_ID, await signDomainTransaction());
 
   await expectDecryptionFailure(decryptTransaction(stranger.secretKey, DOMAIN_CHAIN_ID, ciphertext));
 });

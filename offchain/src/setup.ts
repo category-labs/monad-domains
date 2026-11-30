@@ -1,4 +1,15 @@
-import { createPublicClient, createWalletClient, encodeDeployData, encodeFunctionData, getContractAddress, http, isAddress, zeroAddress, type Address, type Hex } from "viem";
+import {
+  createPublicClient,
+  createWalletClient,
+  encodeDeployData,
+  encodeFunctionData,
+  getContractAddress,
+  http,
+  isAddress,
+  zeroAddress,
+  type Address,
+  type Hex,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { loadArtifact } from "./artifacts.js";
 import { DOMAIN_SPOKE, fetchL1Chain } from "./chain.js";
@@ -123,8 +134,10 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
   if (!isAddress(tokenPolicyOwner) || tokenPolicyOwner === zeroAddress) {
     throw new Error("setup: tokenPolicyOwner must be a nonzero domain address");
   }
-  if (config.initialTokenPolicy !== undefined &&
-      (!isAddress(config.initialTokenPolicy) || config.initialTokenPolicy === zeroAddress)) {
+  if (
+    config.initialTokenPolicy !== undefined &&
+    (!isAddress(config.initialTokenPolicy) || config.initialTokenPolicy === zeroAddress)
+  ) {
     throw new Error("setup: initialTokenPolicy must be a nonzero domain contract address");
   }
 
@@ -160,15 +173,23 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     console.log("DomainHub implementation:", implementation, `(owner ${hubOwner})`);
     const initialization = encodeFunctionData({ abi: hubArt.abi, functionName: "initialize", args: [hubOwner] });
     return deployedAddress(
-      await wallet.deployContract({ abi: proxyArt.abi, bytecode: proxyArt.bytecode, args: [implementation, initialization] }),
+      await wallet.deployContract({
+        abi: proxyArt.abi,
+        bytecode: proxyArt.bytecode,
+        args: [implementation, initialization],
+      }),
     );
   };
-  const hub = config.existingHub ?? await deployHub();
+  const hub = config.existingHub ?? (await deployHub());
   if (config.existingHub) {
     // Fail before sending setup transactions if the address is not a hub or already serves
     // this chain id.
-    const registered = (await publicClient.readContract({ address: hub, abi: hubArt.abi,
-      functionName: "isDomainRegistered", args: [domainChainId] })) as boolean;
+    const registered = (await publicClient.readContract({
+      address: hub,
+      abi: hubArt.abi,
+      functionName: "isDomainRegistered",
+      args: [domainChainId],
+    })) as boolean;
     if (registered) throw new Error(`setup: domain ${domainChainId} is already registered on ${hub}`);
   }
   console.log("DomainHub:", hub);
@@ -178,7 +199,13 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     abi: hubArt.abi,
     functionName: "registerDomain",
     args: [
-      domainChainId, validators, quorum, feeRecipient, encryptionPubKey ?? "0x", checkpointInterval, maxUnattestedPeriods,
+      domainChainId,
+      validators,
+      quorum,
+      feeRecipient,
+      encryptionPubKey ?? "0x",
+      checkpointInterval,
+      maxUnattestedPeriods,
     ],
   } as const;
   // The estimate depends on the L1 block the call lands in, as for every call that records an input.
@@ -233,7 +260,8 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     ...domainTxDefaults,
     nonce: bridgeNonce,
     data: encodeDeployData({
-      abi: domainBridgeArt.abi, bytecode: domainBridgeArt.bytecode,
+      abi: domainBridgeArt.abi,
+      bytecode: domainBridgeArt.bytecode,
       args: [spoke, l1Bridge, tokenPolicyOwner, initialTokenPolicy],
     }),
   });
@@ -242,7 +270,9 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
   // the hub records the HPKE ciphertext of each creation; the execution client decrypts it.
   const sequencingFee = domainGas * domainGasPrice;
   const sequenceSeedTransaction = async (rawTransaction: Hex): Promise<Hex> => {
-    const rlpTx = encryptionPubKey ? await encryptTransaction(encryptionPubKey, domainChainId, rawTransaction) : rawTransaction;
+    const rlpTx = encryptionPubKey
+      ? await encryptTransaction(encryptionPubKey, domainChainId, rawTransaction)
+      : rawTransaction;
     const request = {
       account: admin,
       address: hub,
@@ -285,7 +315,12 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
   }
 
   return {
-    hub, l1Bridge, spoke, domainBridge, tokenPolicyOwner, initialTokenPolicy,
+    hub,
+    l1Bridge,
+    spoke,
+    domainBridge,
+    tokenPolicyOwner,
+    initialTokenPolicy,
     seededTransactions: { initialTokenPolicy: rawPolicyTx, domainBridge: rawBridgeTx },
   };
 }

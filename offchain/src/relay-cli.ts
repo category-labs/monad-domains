@@ -37,8 +37,14 @@ async function main() {
   const config: RelayConfig = {
     l1: createPublicClient({ chain, transport: http(l1RpcUrl) }),
     // Batching sends each page of `domainMessageIds` reads as one JSON-RPC request.
-    domain: createPublicClient({ transport: await domainTransportFor(domainRpcUrl, domainChainId, domainRpcKey, { batch: true }) }),
-    relayer: createWalletClient({ account: privateKeyToAccount(required("RELAYER_KEY") as Hex), chain, transport: http(l1RpcUrl) }),
+    domain: createPublicClient({
+      transport: await domainTransportFor(domainRpcUrl, domainChainId, domainRpcKey, { batch: true }),
+    }),
+    relayer: createWalletClient({
+      account: privateKeyToAccount(required("RELAYER_KEY") as Hex),
+      chain,
+      transport: http(l1RpcUrl),
+    }),
     chain,
     hub: required("HUB_ADDRESS") as Address,
     spoke: (process.env.SPOKE_ADDRESS as Address | undefined) ?? DOMAIN_SPOKE,

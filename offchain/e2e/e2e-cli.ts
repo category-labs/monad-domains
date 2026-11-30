@@ -170,7 +170,9 @@ async function expectDomainRevert(domain: PublicClient, hash: Hex, label: string
   if (receipt.status !== "reverted") {
     throw new Error(`${label}: expected the domain transaction to revert, receipt status is ${receipt.status}`);
   }
-  console.log(`  domain receipt reverted as expected: ${label} (block ${receipt.blockNumber}, gasUsed ${receipt.gasUsed})`);
+  console.log(
+    `  domain receipt reverted as expected: ${label} (block ${receipt.blockNumber}, gasUsed ${receipt.gasUsed})`,
+  );
   return receipt;
 }
 
@@ -220,7 +222,12 @@ async function main() {
 
   console.log("L1 chain id:", l1ChainId);
   console.log("domain chain id:", DOMAIN_CHAIN_ID.toString());
-  console.log("encryption public key:", ENCRYPTION_PUB_KEY ? `${ENCRYPTION_PUB_KEY.slice(0, 12)}… (sequenced transactions are encrypted)` : "none (plaintext)");
+  console.log(
+    "encryption public key:",
+    ENCRYPTION_PUB_KEY
+      ? `${ENCRYPTION_PUB_KEY.slice(0, 12)}… (sequenced transactions are encrypted)`
+      : "none (plaintext)",
+  );
   const domainReportedChainId = await domain.getChainId();
   if (BigInt(domainReportedChainId) !== DOMAIN_CHAIN_ID) {
     throw new Error(`domain RPC reports chain id ${domainReportedChainId}, expected ${DOMAIN_CHAIN_ID}`);
@@ -290,8 +297,18 @@ async function main() {
   }
 
   // The node's scanner should have executed the seeded spoke, policy and bridge creations.
-  await retry("spoke code on domain", () => domain.getCode({ address: spoke }), (c) => !!c && c !== "0x", 90_000);
-  await retry("bridge code on domain", () => domain.getCode({ address: domainBridge }), (c) => !!c && c !== "0x", 90_000);
+  await retry(
+    "spoke code on domain",
+    () => domain.getCode({ address: spoke }),
+    (c) => !!c && c !== "0x",
+    90_000,
+  );
+  await retry(
+    "bridge code on domain",
+    () => domain.getCode({ address: domainBridge }),
+    (c) => !!c && c !== "0x",
+    90_000,
+  );
   console.log("  spoke + domain bridge code present on the domain");
 
   // -------------------------------------------------------------------------
@@ -304,15 +321,30 @@ async function main() {
   console.log("  TestERC20:", token);
 
   await confirm(
-    await aliceWallet.writeContract({ address: token, abi: tokenArt.abi, functionName: "mint", args: [alice.address, 1000n * 10n ** 18n] }),
+    await aliceWallet.writeContract({
+      address: token,
+      abi: tokenArt.abi,
+      functionName: "mint",
+      args: [alice.address, 1000n * 10n ** 18n],
+    }),
     "mint 1000 TEST to alice",
   );
   await confirm(
-    await aliceWallet.writeContract({ address: token, abi: tokenArt.abi, functionName: "approve", args: [l1Bridge, 2n ** 256n - 1n] }),
+    await aliceWallet.writeContract({
+      address: token,
+      abi: tokenArt.abi,
+      functionName: "approve",
+      args: [l1Bridge, 2n ** 256n - 1n],
+    }),
     "alice approves L1Bridge",
   );
   await confirm(
-    await adminWallet.writeContract({ address: l1Bridge, abi: l1BridgeArt.abi, functionName: "setTokenAllowed", args: [token, true] }),
+    await adminWallet.writeContract({
+      address: l1Bridge,
+      abi: l1BridgeArt.abi,
+      functionName: "setTokenAllowed",
+      args: [token, true],
+    }),
     "allowlist TestERC20",
   );
 
@@ -335,8 +367,9 @@ async function main() {
   // eth_getLogs can lag the receipt path by a few blocks, so poll until the event shows up.
   const [deposit] = await retry(
     "L1MessageRecorded event",
-    async () => fetchL1Messages(l1, DOMAIN_CHAIN_ID, { fromBlock: hubDeployBlock, toBlock: await l1.getBlockNumber() }, hub),
-    (batch): batch is [typeof batch[number]] => batch.length === 1,
+    async () =>
+      fetchL1Messages(l1, DOMAIN_CHAIN_ID, { fromBlock: hubDeployBlock, toBlock: await l1.getBlockNumber() }, hub),
+    (batch): batch is [(typeof batch)[number]] => batch.length === 1,
   );
   console.log(`  listener indexed L1MessageRecorded (nonce ${deposit.message.nonce}, hash ${deposit.messageHash})`);
 
@@ -375,27 +408,46 @@ async function main() {
     functionName: "bridgedTokens",
     args: [token],
   })) as Address;
-  const bridgedPolicyOwner = await domain.readContract({
-    address: spoke, abi: spokeArt.abi, functionName: "policyOwners", args: [bridgedToken],
-  }) as Address;
-  const bridgedPolicy = await domain.readContract({
-    address: spoke, abi: spokeArt.abi, functionName: "accessPolicies", args: [bridgedToken],
-  }) as Address;
-  if (bridgedPolicyOwner.toLowerCase() !== setup.tokenPolicyOwner.toLowerCase() ||
-      bridgedPolicy.toLowerCase() !== setup.initialTokenPolicy.toLowerCase()) {
+  const bridgedPolicyOwner = (await domain.readContract({
+    address: spoke,
+    abi: spokeArt.abi,
+    functionName: "policyOwners",
+    args: [bridgedToken],
+  })) as Address;
+  const bridgedPolicy = (await domain.readContract({
+    address: spoke,
+    abi: spokeArt.abi,
+    functionName: "accessPolicies",
+    args: [bridgedToken],
+  })) as Address;
+  if (
+    bridgedPolicyOwner.toLowerCase() !== setup.tokenPolicyOwner.toLowerCase() ||
+    bridgedPolicy.toLowerCase() !== setup.initialTokenPolicy.toLowerCase()
+  ) {
     throw new Error("bridged token did not register its configured policy owner and initial policy");
   }
 
   // The shared policy starts open; the policy owner configures each token's read rules.
   const openBridgedBalance = await domainAs(ALICE_KEY).readContract({
-    address: bridgedToken, abi: bridgedArt.abi, functionName: "balanceOf", args: [bob.address], account: alice.address,
+    address: bridgedToken,
+    abi: bridgedArt.abi,
+    functionName: "balanceOf",
+    args: [bob.address],
+    account: alice.address,
   });
   if (openBridgedBalance !== DEPOSIT) throw new Error("unconfigured bridged token balance should be readable");
-  for (const [selector, subjects] of [[BALANCE_OF, 0b1], [ALLOWANCE, 0b11]] as const) {
+  for (const [selector, subjects] of [
+    [BALANCE_OF, 0b1],
+    [ALLOWANCE, 0b11],
+  ] as const) {
     const restrictRead = await sequence(
       ADMIN_KEY,
       rules,
-      encodeFunctionData({ abi: rulesArt.abi, functionName: "setAccessControl", args: [bridgedToken, selector, SUBJECT_MATCH, subjects] }),
+      encodeFunctionData({
+        abi: rulesArt.abi,
+        functionName: "setAccessControl",
+        args: [bridgedToken, selector, SUBJECT_MATCH, subjects],
+      }),
     );
     await waitForDomainTx(domain, restrictRead.domainTxHash, `rules.setAccessControl(bridgedToken, ${selector})`);
   }
@@ -408,14 +460,24 @@ async function main() {
   })) as bigint;
   console.log(`  bridged token ${bridgedToken}, bob balance on domain: ${bobBalance}`);
   if (bobBalance !== DEPOSIT) throw new Error(`deposit mismatch: bob has ${bobBalance}, expected ${DEPOSIT}`);
-  await expectCallDenied("alice -> bridgedToken.balanceOf(bob)", () => domainAs(ALICE_KEY).readContract({
-    address: bridgedToken, abi: bridgedArt.abi, functionName: "balanceOf", args: [bob.address], account: alice.address,
-  }));
-  const readBridgedAllowance = (key: Hex) => domainAs(key).readContract({
-    address: bridgedToken, abi: bridgedArt.abi, functionName: "allowance", args: [bob.address, alice.address],
-    account: privateKeyToAccount(key).address,
-  });
-  if (await readBridgedAllowance(BOB_KEY) !== 0n || await readBridgedAllowance(ALICE_KEY) !== 0n) {
+  await expectCallDenied("alice -> bridgedToken.balanceOf(bob)", () =>
+    domainAs(ALICE_KEY).readContract({
+      address: bridgedToken,
+      abi: bridgedArt.abi,
+      functionName: "balanceOf",
+      args: [bob.address],
+      account: alice.address,
+    }),
+  );
+  const readBridgedAllowance = (key: Hex) =>
+    domainAs(key).readContract({
+      address: bridgedToken,
+      abi: bridgedArt.abi,
+      functionName: "allowance",
+      args: [bob.address, alice.address],
+      account: privateKeyToAccount(key).address,
+    });
+  if ((await readBridgedAllowance(BOB_KEY)) !== 0n || (await readBridgedAllowance(ALICE_KEY)) !== 0n) {
     throw new Error("unexpected bridged token allowance");
   }
   await expectCallDenied("admin -> bridgedToken.allowance(bob, alice)", () => readBridgedAllowance(ADMIN_KEY));
@@ -430,7 +492,11 @@ async function main() {
     domainChainId: DOMAIN_CHAIN_ID,
     senderKey: BOB_KEY,
     to: domainBridge,
-    data: encodeFunctionData({ abi: domainBridgeArt.abi, functionName: "bridgeToL1", args: [CAROL, token, WITHDRAWAL, generateMessageSalt()] }),
+    data: encodeFunctionData({
+      abi: domainBridgeArt.abi,
+      functionName: "bridgeToL1",
+      args: [CAROL, token, WITHDRAWAL, generateMessageSalt()],
+    }),
     gas: 500_000n,
     nonce: await domain.getTransactionCount({ address: bob.address }),
     encryptionPubKey: ENCRYPTION_PUB_KEY,
@@ -439,7 +505,11 @@ async function main() {
   // Bob's receipt leaves out the spoke's log, which names no account, but keeps the bridge's
   // event with the message ID.
   const burnReceipt = await waitForDomainTx(domainAs(BOB_KEY), bridgeToL1.domainTxHash, "domainBridge.bridgeToL1");
-  const [withdrawalLog] = parseEventLogs({ abi: domainBridgeArt.abi, eventName: "WithdrawalInitiated", logs: burnReceipt.logs });
+  const [withdrawalLog] = parseEventLogs({
+    abi: domainBridgeArt.abi,
+    eventName: "WithdrawalInitiated",
+    logs: burnReceipt.logs,
+  });
   if (!withdrawalLog) throw new Error("bob's bridgeToL1 receipt has no WithdrawalInitiated log");
   const { messageId } = withdrawalLog.args as { messageId: Hex };
   const context: MessageContext = { l1ChainId: BigInt(l1ChainId), hub };
@@ -449,7 +519,12 @@ async function main() {
   // checkpoint. Finality on the devnet trails the head by a few blocks, so wait for the slot
   // to finalize before reading the domain state there.
   const interval = BigInt(
-    await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [DOMAIN_CHAIN_ID] }),
+    await l1.readContract({
+      address: hub,
+      abi: HUB_CHECKPOINT_ABI,
+      functionName: "checkpointIntervals",
+      args: [DOMAIN_CHAIN_ID],
+    }),
   );
   const checkpointHeight = ((burnReceipt.blockNumber + interval - 1n) / interval) * interval;
   await retry(
@@ -458,13 +533,27 @@ async function main() {
     (finalized) => finalized >= checkpointHeight,
     120_000,
   );
-  const checkpoint = await buildCheckpoint({ l1, domain, hub, spoke, domainChainId: DOMAIN_CHAIN_ID, height: checkpointHeight });
+  const checkpoint = await buildCheckpoint({
+    l1,
+    domain,
+    hub,
+    spoke,
+    domainChainId: DOMAIN_CHAIN_ID,
+    height: checkpointHeight,
+  });
   if (checkpoint.toNonce !== checkpoint.fromNonce + 1n) {
-    throw new Error(`expected exactly one recorded message in the batch, got [${checkpoint.fromNonce}, ${checkpoint.toNonce})`);
+    throw new Error(
+      `expected exactly one recorded message in the batch, got [${checkpoint.fromNonce}, ${checkpoint.toNonce})`,
+    );
   }
   console.log(`  checkpoint ${checkpointHeight}: block hash ${checkpoint.blockHash}, anchor ${checkpoint.anchor}`);
   const attestation = await attestCheckpoint({
-    l1, submitter: validatorWallet, chain: l1Chain, hub, checkpoint, validatorKeys: [VALIDATOR_KEY],
+    l1,
+    submitter: validatorWallet,
+    chain: l1Chain,
+    hub,
+    checkpoint,
+    validatorKeys: [VALIDATOR_KEY],
   });
   if (!attestation.advanced) throw new Error("hub did not advance after the single validator signed (quorum 1)");
   console.log(`  hub.submitStateSignature ok (${attestation.submitted[0]}); hub attested block ${checkpointHeight}`);
@@ -474,14 +563,17 @@ async function main() {
   const batch = await retry(
     "attested batch covering the withdrawal",
     async () =>
-      findBatchForNonce(
-        l1, domain, hub, spoke, DOMAIN_CHAIN_ID, checkpoint.fromNonce, { fromBlock: hubDeployBlock, toBlock: await l1.getBlockNumber() },
-      ),
+      findBatchForNonce(l1, domain, hub, spoke, DOMAIN_CHAIN_ID, checkpoint.fromNonce, {
+        fromBlock: hubDeployBlock,
+        toBlock: await l1.getBlockNumber(),
+      }),
     (found) => found !== null,
     60_000,
   );
   const withdrawalBatch = await fetchDomainBatch(domain, spoke, batch, context, { scanFromBlock: hubDeployBlock });
-  console.log(`  rebuilt batch [${batch.fromNonce}, ${batch.toNonce}) from blocks (${batch.fromBlock}, ${batch.toBlock}]`);
+  console.log(
+    `  rebuilt batch [${batch.fromNonce}, ${batch.toNonce}) from blocks (${batch.fromBlock}, ${batch.toBlock}]`,
+  );
   const withdrawalProof = proveMessage(withdrawalBatch, messageId);
   if (withdrawalProof.anchor !== checkpoint.anchor) {
     throw new Error(`rebuilt anchor ${withdrawalProof.anchor} differs from the attested ${checkpoint.anchor}`);
@@ -519,7 +611,11 @@ async function main() {
   const PRIVATE_SUPPLY = 1000n * 10n ** 18n;
 
   // These examples use spoke.deployContract; bridged tokens instead register during construction.
-  const deployViaSpoke = async (initCode: Hex, label: string, policyOwner: Address = admin.address): Promise<Address> => {
+  const deployViaSpoke = async (
+    initCode: Hex,
+    label: string,
+    policyOwner: Address = admin.address,
+  ): Promise<Address> => {
     const spokeNonce = await domain.getTransactionCount({ address: spoke });
     const predicted = getContractAddress({ from: spoke, nonce: BigInt(spokeNonce) });
     const seq = await sequence(
@@ -528,7 +624,11 @@ async function main() {
       encodeFunctionData({ abi: spokeArt.abi, functionName: "deployContract", args: [initCode, policyOwner] }),
       3_000_000n,
     );
-    const receipt = await waitForDomainTx(domain, seq.domainTxHash, `spoke.deployContract(${label}, policyOwner=${policyOwner})`);
+    const receipt = await waitForDomainTx(
+      domain,
+      seq.domainTxHash,
+      `spoke.deployContract(${label}, policyOwner=${policyOwner})`,
+    );
     const [log] = parseEventLogs({ abi: spokeArt.abi, eventName: "ContractDeployed", logs: receipt.logs });
     const emitted = (log?.args as { target?: Address } | undefined)?.target;
     if (emitted && emitted.toLowerCase() !== predicted.toLowerCase()) {
@@ -536,9 +636,20 @@ async function main() {
     }
     const deployed = emitted ?? predicted;
     if (!emitted) console.log(`  (no ContractDeployed log in the domain receipt; using CREATE(spoke, ${spokeNonce}))`);
-    await retry(`${label} code`, () => domain.getCode({ address: deployed }), (c) => !!c && c !== "0x", 30_000);
-    const owner = (await domain.readContract({ address: spoke, abi: spokeArt.abi, functionName: "policyOwners", args: [deployed] })) as Address;
-    if (owner.toLowerCase() !== policyOwner.toLowerCase()) throw new Error(`${label}: policy owner is ${owner}, expected ${policyOwner}`);
+    await retry(
+      `${label} code`,
+      () => domain.getCode({ address: deployed }),
+      (c) => !!c && c !== "0x",
+      30_000,
+    );
+    const owner = (await domain.readContract({
+      address: spoke,
+      abi: spokeArt.abi,
+      functionName: "policyOwners",
+      args: [deployed],
+    })) as Address;
+    if (owner.toLowerCase() !== policyOwner.toLowerCase())
+      throw new Error(`${label}: policy owner is ${owner}, expected ${policyOwner}`);
     console.log(`  ${label} deployed through the spoke at ${deployed} (policy owner: ${policyOwner})`);
     return deployed;
   };
@@ -552,15 +663,21 @@ async function main() {
   );
   await waitForDomainTx(domain, mint.domainTxHash, "privateToken.mint(alice, 1000)");
 
-  const balanceOfData = (subject: Address) => encodeFunctionData({ abi: tokenArt.abi, functionName: "balanceOf", args: [subject] });
+  const balanceOfData = (subject: Address) =>
+    encodeFunctionData({ abi: tokenArt.abi, functionName: "balanceOf", args: [subject] });
   const readBalance = (fromKey: Hex, subject: Address) =>
     domainAs(fromKey).readContract({
-      address: privateToken, abi: tokenArt.abi, functionName: "balanceOf", args: [subject], account: privateKeyToAccount(fromKey).address,
+      address: privateToken,
+      abi: tokenArt.abi,
+      functionName: "balanceOf",
+      args: [subject],
+      account: privateKeyToAccount(fromKey).address,
     }) as Promise<bigint>;
 
   // No policy yet: canCall returns true for everyone, so bob can read alice's balance.
   const openRead = await readBalance(BOB_KEY, alice.address);
-  if (openRead !== PRIVATE_SUPPLY) throw new Error(`unrestricted read returned ${openRead}, expected ${PRIVATE_SUPPLY}`);
+  if (openRead !== PRIVATE_SUPPLY)
+    throw new Error(`unrestricted read returned ${openRead}, expected ${PRIVATE_SUPPLY}`);
   console.log(`  before any policy, bob reads alice's balance: ${openRead}`);
 
   // Naming the rule table changes nothing until a rule is stored for the selector.
@@ -570,32 +687,55 @@ async function main() {
     encodeFunctionData({ abi: spokeArt.abi, functionName: "setAccessPolicy", args: [privateToken, rules] }),
   );
   await waitForDomainTx(domain, namePolicy.domainTxHash, "spoke.setAccessPolicy(privateToken, rules)");
-  const namedPolicy = (await domain.readContract({ address: spoke, abi: spokeArt.abi, functionName: "accessPolicies", args: [privateToken] })) as Address;
-  if (namedPolicy.toLowerCase() !== rules.toLowerCase()) throw new Error(`accessPolicies(privateToken) is ${namedPolicy}, expected ${rules}`);
+  const namedPolicy = (await domain.readContract({
+    address: spoke,
+    abi: spokeArt.abi,
+    functionName: "accessPolicies",
+    args: [privateToken],
+  })) as Address;
+  if (namedPolicy.toLowerCase() !== rules.toLowerCase())
+    throw new Error(`accessPolicies(privateToken) is ${namedPolicy}, expected ${rules}`);
   const openUnderPolicy = await readBalance(BOB_KEY, alice.address);
-  if (openUnderPolicy !== PRIVATE_SUPPLY) throw new Error(`read under a policy without rules returned ${openUnderPolicy}`);
+  if (openUnderPolicy !== PRIVATE_SUPPLY)
+    throw new Error(`read under a policy without rules returned ${openUnderPolicy}`);
   console.log("  policy named, no rule yet: bob still reads alice's balance");
 
   // The policy owner restricts balanceOf to its subject (word 0, mask 0b1); approved readers bypass the rule.
   const restrict = await sequence(
     ADMIN_KEY,
     rules,
-    encodeFunctionData({ abi: rulesArt.abi, functionName: "setAccessControl", args: [privateToken, BALANCE_OF, SUBJECT_MATCH, 0b1] }),
+    encodeFunctionData({
+      abi: rulesArt.abi,
+      functionName: "setAccessControl",
+      args: [privateToken, BALANCE_OF, SUBJECT_MATCH, 0b1],
+    }),
   );
-  await waitForDomainTx(domain, restrict.domainTxHash, "rules.setAccessControl(privateToken, balanceOf, SubjectMatch, word 0)");
+  await waitForDomainTx(
+    domain,
+    restrict.domainTxHash,
+    "rules.setAccessControl(privateToken, balanceOf, SubjectMatch, word 0)",
+  );
   const [ruleMode, ruleSubjects] = (await domain.readContract({
     address: rules,
     abi: rulesArt.abi,
     functionName: "accessControl",
     args: [privateToken, BALANCE_OF],
   })) as [number, number];
-  if (ruleMode !== SUBJECT_MATCH || ruleSubjects !== 0b1) throw new Error(`rule not stored: (${ruleMode}, ${ruleSubjects})`);
+  if (ruleMode !== SUBJECT_MATCH || ruleSubjects !== 0b1)
+    throw new Error(`rule not stored: (${ruleMode}, ${ruleSubjects})`);
 
   // The spoke's own verdicts, read directly.
   const verdict = (caller: Address, subject: Address) =>
-    domain.readContract({ address: spoke, abi: spokeArt.abi, functionName: "canCall", args: [caller, privateToken, balanceOfData(subject)] }) as Promise<boolean>;
-  if ((await verdict(alice.address, alice.address)) !== true) throw new Error("canCall(alice, token, balanceOf(alice)) should be true");
-  if ((await verdict(bob.address, alice.address)) !== false) throw new Error("canCall(bob, token, balanceOf(alice)) should be false");
+    domain.readContract({
+      address: spoke,
+      abi: spokeArt.abi,
+      functionName: "canCall",
+      args: [caller, privateToken, balanceOfData(subject)],
+    }) as Promise<boolean>;
+  if ((await verdict(alice.address, alice.address)) !== true)
+    throw new Error("canCall(alice, token, balanceOf(alice)) should be true");
+  if ((await verdict(bob.address, alice.address)) !== false)
+    throw new Error("canCall(bob, token, balanceOf(alice)) should be false");
   console.log("  spoke.canCall: alice->balanceOf(alice) true, bob->balanceOf(alice) false");
 
   // eth_call on the domain route runs the same check with caller = `from`.
@@ -606,8 +746,15 @@ async function main() {
   if (bobOwn !== 0n) throw new Error(`bob's own read returned ${bobOwn}`);
   console.log(`  eth_call bob -> balanceOf(bob): ${bobOwn}`);
   await expectCallDenied("eth_call bob -> balanceOf(alice)", () => readBalance(BOB_KEY, alice.address));
-  await expectCallDenied("eth_call admin (policy owner, no grant) -> balanceOf(alice)", () => readBalance(ADMIN_KEY, alice.address));
-  const supply = (await domainAs(BOB_KEY).readContract({ address: privateToken, abi: tokenArt.abi, functionName: "totalSupply", account: bob.address })) as bigint;
+  await expectCallDenied("eth_call admin (policy owner, no grant) -> balanceOf(alice)", () =>
+    readBalance(ADMIN_KEY, alice.address),
+  );
+  const supply = (await domainAs(BOB_KEY).readContract({
+    address: privateToken,
+    abi: tokenArt.abi,
+    functionName: "totalSupply",
+    account: bob.address,
+  })) as bigint;
   if (supply !== PRIVATE_SUPPLY) throw new Error(`totalSupply (unrestricted selector) returned ${supply}`);
   console.log(`  eth_call bob -> totalSupply() (unrestricted selector): ${supply}`);
 
@@ -616,18 +763,33 @@ async function main() {
   const bothParties = await sequence(
     ADMIN_KEY,
     rules,
-    encodeFunctionData({ abi: rulesArt.abi, functionName: "setAccessControl", args: [privateToken, ALLOWANCE, SUBJECT_MATCH, 0b11] }),
+    encodeFunctionData({
+      abi: rulesArt.abi,
+      functionName: "setAccessControl",
+      args: [privateToken, ALLOWANCE, SUBJECT_MATCH, 0b11],
+    }),
   );
-  await waitForDomainTx(domain, bothParties.domainTxHash, "rules.setAccessControl(privateToken, allowance, SubjectMatch, words 0|1)");
+  await waitForDomainTx(
+    domain,
+    bothParties.domainTxHash,
+    "rules.setAccessControl(privateToken, allowance, SubjectMatch, words 0|1)",
+  );
   const readAllowance = (fromKey: Hex) =>
     domainAs(fromKey).readContract({
-      address: privateToken, abi: tokenArt.abi, functionName: "allowance", args: [alice.address, bob.address], account: privateKeyToAccount(fromKey).address,
+      address: privateToken,
+      abi: tokenArt.abi,
+      functionName: "allowance",
+      args: [alice.address, bob.address],
+      account: privateKeyToAccount(fromKey).address,
     }) as Promise<bigint>;
   const ownerRead = await readAllowance(ALICE_KEY);
   const spenderRead = await readAllowance(BOB_KEY);
-  if (ownerRead !== 0n || spenderRead !== 0n) throw new Error(`allowance reads returned ${ownerRead} / ${spenderRead}, expected 0 (nothing approved)`);
+  if (ownerRead !== 0n || spenderRead !== 0n)
+    throw new Error(`allowance reads returned ${ownerRead} / ${spenderRead}, expected 0 (nothing approved)`);
   console.log("  eth_call allowance(alice, bob): readable by alice (owner) and by bob (spender)");
-  await expectCallDenied("eth_call admin (policy owner and RPC operator, neither party) -> allowance(alice, bob)", () => readAllowance(ADMIN_KEY));
+  await expectCallDenied("eth_call admin (policy owner and RPC operator, neither party) -> allowance(alice, bob)", () =>
+    readAllowance(ADMIN_KEY),
+  );
 
   // Sequenced transactions: a denied frame reverts the whole transaction.
   const bobDirect = await sequence(BOB_KEY, privateToken, balanceOfData(alice.address));
@@ -637,19 +799,40 @@ async function main() {
 
   // Nested call: the reader contract is the caller the client authenticates, and its
   // try/catch cannot hide the denial — the client reverts the transaction at the root.
-  const tryReadAlice = encodeFunctionData({ abi: readerArt.abi, functionName: "tryRead", args: [privateToken, alice.address] });
+  const tryReadAlice = encodeFunctionData({
+    abi: readerArt.abi,
+    functionName: "tryRead",
+    args: [privateToken, alice.address],
+  });
   const bobViaReader = await sequence(BOB_KEY, reader, tryReadAlice);
-  await expectDomainRevert(domain, bobViaReader.domainTxHash, "bob -> reader.tryRead(privateToken, alice) [inner denial caught by try/catch]");
+  await expectDomainRevert(
+    domain,
+    bobViaReader.domainTxHash,
+    "bob -> reader.tryRead(privateToken, alice) [inner denial caught by try/catch]",
+  );
   const aliceViaReader = await sequence(ALICE_KEY, reader, tryReadAlice);
-  await expectDomainRevert(domain, aliceViaReader.domainTxHash, "alice -> reader.tryRead(privateToken, alice) [caller is the reader, not alice]");
-  const readsBeforeGrant = (await domain.readContract({ address: reader, abi: readerArt.abi, functionName: "reads" })) as bigint;
-  if (readsBeforeGrant !== 0n) throw new Error(`reader state changed by denied transactions: reads = ${readsBeforeGrant}`);
+  await expectDomainRevert(
+    domain,
+    aliceViaReader.domainTxHash,
+    "alice -> reader.tryRead(privateToken, alice) [caller is the reader, not alice]",
+  );
+  const readsBeforeGrant = (await domain.readContract({
+    address: reader,
+    abi: readerArt.abi,
+    functionName: "reads",
+  })) as bigint;
+  if (readsBeforeGrant !== 0n)
+    throw new Error(`reader state changed by denied transactions: reads = ${readsBeforeGrant}`);
 
   // The policy owner approves the reader contract; nested reads of any subject now work.
   const grant = await sequence(
     ADMIN_KEY,
     rules,
-    encodeFunctionData({ abi: rulesArt.abi, functionName: "setReaderAllowed", args: [privateToken, BALANCE_OF, reader, true] }),
+    encodeFunctionData({
+      abi: rulesArt.abi,
+      functionName: "setReaderAllowed",
+      args: [privateToken, BALANCE_OF, reader, true],
+    }),
   );
   await waitForDomainTx(domain, grant.domainTxHash, "rules.setReaderAllowed(privateToken, balanceOf, reader)");
   const bobViaApprovedReader = await sequence(
@@ -657,8 +840,16 @@ async function main() {
     reader,
     encodeFunctionData({ abi: readerArt.abi, functionName: "read", args: [privateToken, alice.address] }),
   );
-  await waitForDomainTx(domain, bobViaApprovedReader.domainTxHash, "bob -> reader.read(privateToken, alice) [reader approved]");
-  const lastBalance = (await domain.readContract({ address: reader, abi: readerArt.abi, functionName: "lastBalance" })) as bigint;
+  await waitForDomainTx(
+    domain,
+    bobViaApprovedReader.domainTxHash,
+    "bob -> reader.read(privateToken, alice) [reader approved]",
+  );
+  const lastBalance = (await domain.readContract({
+    address: reader,
+    abi: readerArt.abi,
+    functionName: "lastBalance",
+  })) as bigint;
   if (lastBalance !== PRIVATE_SUPPLY) throw new Error(`reader stored ${lastBalance}, expected ${PRIVATE_SUPPLY}`);
   console.log(`  reader.lastBalance after the approved read: ${lastBalance}`);
   const bobOwnViaReader = await sequence(
@@ -666,7 +857,11 @@ async function main() {
     reader,
     encodeFunctionData({ abi: readerArt.abi, functionName: "tryRead", args: [privateToken, bob.address] }),
   );
-  await waitForDomainTx(domain, bobOwnViaReader.domainTxHash, "bob -> reader.tryRead(privateToken, bob) [reader approved for every subject]");
+  await waitForDomainTx(
+    domain,
+    bobOwnViaReader.domainTxHash,
+    "bob -> reader.tryRead(privateToken, bob) [reader approved for every subject]",
+  );
 
   // A policy without canCall fails closed: every call into the token is denied.
   const unanswerable = await sequence(
@@ -674,8 +869,14 @@ async function main() {
     spoke,
     encodeFunctionData({ abi: spokeArt.abi, functionName: "setAccessPolicy", args: [privateToken, reader] }),
   );
-  await waitForDomainTx(domain, unanswerable.domainTxHash, "spoke.setAccessPolicy(privateToken, reader) [no canCall: fails closed]");
-  await expectCallDenied("eth_call alice -> balanceOf(alice) under a policy that cannot answer", () => readBalance(ALICE_KEY, alice.address));
+  await waitForDomainTx(
+    domain,
+    unanswerable.domainTxHash,
+    "spoke.setAccessPolicy(privateToken, reader) [no canCall: fails closed]",
+  );
+  await expectCallDenied("eth_call alice -> balanceOf(alice) under a policy that cannot answer", () =>
+    readBalance(ALICE_KEY, alice.address),
+  );
 
   // Clearing the policy reopens the token.
   const cleared = await sequence(
@@ -706,14 +907,26 @@ async function main() {
   // carol (a log naming neither) and admin mints to bob (a log naming bob).
   const logsFrom = await domain.getBlockNumber();
   const logToken = await deployViaSpoke(tokenArt.bytecode, "TestERC20 (log access)", alice.address);
-  const mintToCarol = await sequence(BOB_KEY, logToken, encodeFunctionData({ abi: tokenArt.abi, functionName: "mint", args: [CAROL, 5n] }));
+  const mintToCarol = await sequence(
+    BOB_KEY,
+    logToken,
+    encodeFunctionData({ abi: tokenArt.abi, functionName: "mint", args: [CAROL, 5n] }),
+  );
   await waitForDomainTx(domain, mintToCarol.domainTxHash, "bob -> logToken.mint(carol, 5)");
-  const mintToBob = await sequence(ADMIN_KEY, logToken, encodeFunctionData({ abi: tokenArt.abi, functionName: "mint", args: [bob.address, 7n] }));
+  const mintToBob = await sequence(
+    ADMIN_KEY,
+    logToken,
+    encodeFunctionData({ abi: tokenArt.abi, functionName: "mint", args: [bob.address, 7n] }),
+  );
   await waitForDomainTx(domain, mintToBob.domainTxHash, "admin -> logToken.mint(bob, 7)");
 
   const tokenLogs = (key: Hex, address: Address | Address[] = logToken) =>
     domainAs(key).getLogs({ address, fromBlock: logsFrom, toBlock: "latest" });
-  const ownerLogs = await retry("alice's logToken logs", () => tokenLogs(ALICE_KEY), (logs) => logs.length === 2);
+  const ownerLogs = await retry(
+    "alice's logToken logs",
+    () => tokenLogs(ALICE_KEY),
+    (logs) => logs.length === 2,
+  );
   console.log(`  alice (policy owner) reads every logToken log: ${ownerLogs.length} Transfer logs`);
   await expectForbidden("bob -> eth_getLogs(logToken)", () => tokenLogs(BOB_KEY));
   await expectForbidden("alice -> eth_getLogs([logToken, privateToken]) [privateToken is admin's]", () =>
@@ -726,7 +939,8 @@ async function main() {
     fromBlock: logsFrom,
     toBlock: "latest",
   });
-  if (pinned.length !== 1 || pinned[0]?.args.value !== 7n) throw new Error(`bob's pinned query returned ${pinned.length} logs`);
+  if (pinned.length !== 1 || pinned[0]?.args.value !== 7n)
+    throw new Error(`bob's pinned query returned ${pinned.length} logs`);
   console.log("  bob reads only the logToken Transfer that names him (topic pinning)");
 
   // The sender gets its receipt without the logs it may not read; the bloom covers the rest.
@@ -735,7 +949,9 @@ async function main() {
   const bobReceipt = () => domainAs(BOB_KEY).getTransactionReceipt({ hash: mintToCarol.domainTxHash });
   const redacted = await bobReceipt();
   if (fullReceipt.logs.length !== 1 || redacted.logs.length !== 0 || redacted.logsBloom !== ZERO_BLOOM) {
-    throw new Error(`bob's receipt kept ${redacted.logs.length} of ${fullReceipt.logs.length} logs, bloom ${redacted.logsBloom}`);
+    throw new Error(
+      `bob's receipt kept ${redacted.logs.length} of ${fullReceipt.logs.length} logs, bloom ${redacted.logsBloom}`,
+    );
   }
   console.log("  bob's receipt for mint(carol): Transfer log removed, bloom zeroed");
   await expectForbidden("alice -> eth_getTransactionReceipt(bob's mint) [not the sender]", () =>
@@ -768,12 +984,31 @@ async function main() {
   // -------------------------------------------------------------------------
   step("7. final accounting");
   // -------------------------------------------------------------------------
-  const carolBalance = (await l1.readContract({ address: token, abi: tokenArt.abi, functionName: "balanceOf", args: [CAROL] })) as bigint;
-  const lockedCollateral = (await l1.readContract({ address: token, abi: tokenArt.abi, functionName: "balanceOf", args: [l1Bridge] })) as bigint;
-  const bobAfter = (await domainAs(BOB_KEY).readContract({
-    address: bridgedToken, abi: bridgedArt.abi, functionName: "balanceOf", args: [bob.address], account: bob.address,
+  const carolBalance = (await l1.readContract({
+    address: token,
+    abi: tokenArt.abi,
+    functionName: "balanceOf",
+    args: [CAROL],
   })) as bigint;
-  const bridgedSupply = (await domain.readContract({ address: bridgedToken, abi: bridgedArt.abi, functionName: "totalSupply", args: [] })) as bigint;
+  const lockedCollateral = (await l1.readContract({
+    address: token,
+    abi: tokenArt.abi,
+    functionName: "balanceOf",
+    args: [l1Bridge],
+  })) as bigint;
+  const bobAfter = (await domainAs(BOB_KEY).readContract({
+    address: bridgedToken,
+    abi: bridgedArt.abi,
+    functionName: "balanceOf",
+    args: [bob.address],
+    account: bob.address,
+  })) as bigint;
+  const bridgedSupply = (await domain.readContract({
+    address: bridgedToken,
+    abi: bridgedArt.abi,
+    functionName: "totalSupply",
+    args: [],
+  })) as bigint;
 
   console.log(`  carol L1 balance:        ${carolBalance} (expected ${WITHDRAWAL})`);
   console.log(`  locked collateral:       ${lockedCollateral} (expected ${DEPOSIT - WITHDRAWAL})`);
@@ -786,7 +1021,9 @@ async function main() {
   if (bridgedSupply !== DEPOSIT - WITHDRAWAL) throw new Error("bridged supply mismatch");
 
   console.log("\n✅ end-to-end deposit + withdrawal + access control succeeded");
-  console.log(JSON.stringify({ hub, l1Bridge, spoke, domainBridge, token, bridgedToken, privateToken, reader }, null, 2));
+  console.log(
+    JSON.stringify({ hub, l1Bridge, spoke, domainBridge, token, bridgedToken, privateToken, reader }, null, 2),
+  );
 }
 
 main().catch((error) => {

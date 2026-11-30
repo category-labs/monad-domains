@@ -96,7 +96,12 @@ export interface StateTransition {
 
 /** The hub's EIP-712 domain: `MonadDomainHub` v1 on the L1 chain at the hub address. */
 export function hubTypedDataDomain(context: MessageContext) {
-  return { name: "MonadDomainHub", version: "1", chainId: Number(context.l1ChainId), verifyingContract: context.hub } as const;
+  return {
+    name: "MonadDomainHub",
+    version: "1",
+    chainId: Number(context.l1ChainId),
+    verifyingContract: context.hub,
+  } as const;
 }
 
 /** Byte-identical to `DomainHub.stateTransitionDigest` for the same state nonce. */
@@ -215,7 +220,11 @@ export async function domainMessageCountAt(domain: PublicClient, spoke: Address,
       blockNumber,
     })) as bigint;
   } catch (error) {
-    if (error instanceof Error && error.name === "ContractFunctionExecutionError" && /returned no data/.test(error.message)) {
+    if (
+      error instanceof Error &&
+      error.name === "ContractFunctionExecutionError" &&
+      /returned no data/.test(error.message)
+    ) {
       return 0n;
     }
     throw error;
@@ -241,19 +250,21 @@ export async function fetchDomainMessageIds(
     const end = start + pageSize < toNonce ? start + pageSize : toNonce;
     const nonces = Array.from({ length: Number(end - start) }, (_, i) => start + BigInt(i));
     const page = await Promise.all(
-      nonces.map((nonce) =>
-        domain.readContract({
-          address: spoke,
-          abi: SPOKE_BATCH_ABI,
-          functionName: "domainMessageIds",
-          args: [nonce],
-          blockNumber,
-        }) as Promise<Hex>,
+      nonces.map(
+        (nonce) =>
+          domain.readContract({
+            address: spoke,
+            abi: SPOKE_BATCH_ABI,
+            functionName: "domainMessageIds",
+            args: [nonce],
+            blockNumber,
+          }) as Promise<Hex>,
       ),
     );
     page.forEach((id, i) => {
       // The mapping reads zero for a nonce never recorded; a real id is a keccak hash.
-      if (id === zeroHash) throw new Error(`checkpoint: spoke has no message id at nonce ${nonces[i]} as of domain block ${blockNumber}`);
+      if (id === zeroHash)
+        throw new Error(`checkpoint: spoke has no message id at nonce ${nonces[i]} as of domain block ${blockNumber}`);
     });
     ids.push(...page);
   }
@@ -271,14 +282,21 @@ export function batchRoot(ids: readonly Hex[]): Hex {
 
 /** Slot of the state word of a domain's input queue in the hub's storage: see `InputQueue.sol`. */
 export function inputQueueStateSlot(domainChainId: bigint): Hex {
-  const base = BigInt(keccak256(encodeAbiParameters(
-    [{ type: "uint64" }, { type: "string" }], [domainChainId, "monad.domains.input-queue"],
-  ))) & ~0x7fn;
+  const base =
+    BigInt(
+      keccak256(
+        encodeAbiParameters([{ type: "uint64" }, { type: "string" }], [domainChainId, "monad.domains.input-queue"]),
+      ),
+    ) & ~0x7fn;
   return toHex(base + 1n, { size: 32 });
 }
 
 /** The checkpoint period of the oldest input no checkpoint covers yet; null if there is none. */
-export async function oldestUnattestedPeriod(l1: PublicClient, hub: Address, domainChainId: bigint): Promise<bigint | null> {
+export async function oldestUnattestedPeriod(
+  l1: PublicClient,
+  hub: Address,
+  domainChainId: bigint,
+): Promise<bigint | null> {
   const word = BigInt((await l1.getStorageAt({ address: hub, slot: inputQueueStateSlot(domainChainId) })) ?? "0x0");
   const mask = (1n << 64n) - 1n;
   const head = word & mask;
@@ -293,7 +311,10 @@ export async function oldestUnattestedPeriod(l1: PublicClient, hub: Address, dom
  * validators that run at different moments still sign the same proposal.
  */
 export function nextCheckpointHeight(
-  lastAttested: bigint, interval: bigint, finalizedHeight: bigint, oldestPeriod: bigint | null,
+  lastAttested: bigint,
+  interval: bigint,
+  finalizedHeight: bigint,
+  oldestPeriod: bigint | null,
 ): bigint | null {
   if (interval <= 0n) throw new Error("checkpoint: interval must be positive");
   if (oldestPeriod === null) return null;
@@ -341,9 +362,23 @@ export async function buildCheckpoint(args: {
   const { l1, domain, hub, spoke, domainChainId, height, idPageSize } = args;
   const hubBlock = await l1.getBlockNumber({ cacheTime: 0 });
   const [stateNonce, previousBlockNumber] = await Promise.all([
-    l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "stateNonces", args: [domainChainId], blockNumber: hubBlock })
+    l1
+      .readContract({
+        address: hub,
+        abi: HUB_CHECKPOINT_ABI,
+        functionName: "stateNonces",
+        args: [domainChainId],
+        blockNumber: hubBlock,
+      })
       .then((n) => BigInt(n)),
-    l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [domainChainId], blockNumber: hubBlock })
+    l1
+      .readContract({
+        address: hub,
+        abi: HUB_CHECKPOINT_ABI,
+        functionName: "domainBlockNumbers",
+        args: [domainChainId],
+        blockNumber: hubBlock,
+      })
       .then((n) => BigInt(n)),
   ]);
   if (height <= previousBlockNumber) {
@@ -357,7 +392,9 @@ export async function buildCheckpoint(args: {
   const fromNonce = previous === null ? 0n : await domainMessageCountAt(domain, spoke, previous.number);
   const toNonce = await domainMessageCountAt(domain, spoke, header.number);
   if (toNonce < fromNonce) {
-    throw new Error(`checkpoint: message count went backwards (${fromNonce} at ${previousBlockNumber}, ${toNonce} at ${height})`);
+    throw new Error(
+      `checkpoint: message count went backwards (${fromNonce} at ${previousBlockNumber}, ${toNonce} at ${height})`,
+    );
   }
   const ids = await fetchDomainMessageIds(domain, spoke, fromNonce, toNonce, header.number, idPageSize);
   return {
@@ -404,7 +441,12 @@ export async function attestCheckpoint(args: {
     domainAnchor: checkpoint.anchor,
   });
   const hubNonce = BigInt(
-    await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "stateNonces", args: [checkpoint.domainChainId] }),
+    await l1.readContract({
+      address: hub,
+      abi: HUB_CHECKPOINT_ABI,
+      functionName: "stateNonces",
+      args: [checkpoint.domainChainId],
+    }),
   );
   if (hubNonce !== checkpoint.stateNonce) {
     throw new Error(
@@ -422,7 +464,14 @@ export async function attestCheckpoint(args: {
   }
 
   const attestedHeight = async () =>
-    BigInt(await l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [checkpoint.domainChainId] }));
+    BigInt(
+      await l1.readContract({
+        address: hub,
+        abi: HUB_CHECKPOINT_ABI,
+        functionName: "domainBlockNumbers",
+        args: [checkpoint.domainChainId],
+      }),
+    );
   const hasVoted = (validator: Address) =>
     l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "hasVotedFor", args: [digest, validator] });
 
@@ -439,11 +488,22 @@ export async function attestCheckpoint(args: {
       address: hub,
       abi: HUB_CHECKPOINT_ABI,
       functionName: "submitStateSignature",
-      args: [checkpoint.domainChainId, checkpoint.domainBlockNumber, checkpoint.blockHash, checkpoint.anchor, signature],
+      args: [
+        checkpoint.domainChainId,
+        checkpoint.domainBlockNumber,
+        checkpoint.blockHash,
+        checkpoint.anchor,
+        signature,
+      ],
     } as const;
     const [votes, quorum, estimate] = await Promise.all([
       l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "stateVotes", args: [digest] }),
-      l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "quorums", args: [checkpoint.domainChainId] }),
+      l1.readContract({
+        address: hub,
+        abi: HUB_CHECKPOINT_ABI,
+        functionName: "quorums",
+        args: [checkpoint.domainChainId],
+      }),
       l1.estimateContractGas(request),
     ]);
     // The estimate covers advancing the hub only if this vote is the one that completes the quorum.

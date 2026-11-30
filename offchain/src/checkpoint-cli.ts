@@ -1,7 +1,13 @@
 import { createPublicClient, createWalletClient, http, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { DOMAIN_SPOKE, domainTransportFor, fetchL1Chain } from "./chain.js";
-import { attestCheckpoint, buildCheckpoint, HUB_CHECKPOINT_ABI, nextCheckpointHeight, oldestUnattestedPeriod } from "./checkpoint.js";
+import {
+  attestCheckpoint,
+  buildCheckpoint,
+  HUB_CHECKPOINT_ABI,
+  nextCheckpointHeight,
+  oldestUnattestedPeriod,
+} from "./checkpoint.js";
 
 /**
  * One validator pass: derive the checkpoint that is due from the finalized domain state and
@@ -33,7 +39,10 @@ async function main() {
   const hub = required("HUB_ADDRESS") as Address;
   const domainChainId = BigInt(required("DOMAIN_CHAIN_ID"));
   const spoke = (process.env.SPOKE_ADDRESS as Address | undefined) ?? DOMAIN_SPOKE;
-  const validatorKeys = required("VALIDATOR_KEYS").split(",").map((k) => k.trim()).filter(Boolean) as Hex[];
+  const validatorKeys = required("VALIDATOR_KEYS")
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean) as Hex[];
   const submitterKey = required("SUBMITTER_KEY") as Hex;
   const domainRpcUrl = required("DOMAIN_RPC_URL");
   const pollIntervalMs = process.env.POLL_INTERVAL_MS ? Number(process.env.POLL_INTERVAL_MS) : undefined;
@@ -45,14 +54,30 @@ async function main() {
   const l1 = createPublicClient({ chain: l1Chain, transport: http(l1RpcUrl) });
   // Batching sends each page of `domainMessageIds` reads as one JSON-RPC request.
   const domainRpcKey = process.env.DOMAIN_RPC_KEY as Hex | undefined;
-  const domain = createPublicClient({ transport: await domainTransportFor(domainRpcUrl, domainChainId, domainRpcKey, { batch: true }) });
-  const submitter = createWalletClient({ account: privateKeyToAccount(submitterKey), chain: l1Chain, transport: http(l1RpcUrl) });
+  const domain = createPublicClient({
+    transport: await domainTransportFor(domainRpcUrl, domainChainId, domainRpcKey, { batch: true }),
+  });
+  const submitter = createWalletClient({
+    account: privateKeyToAccount(submitterKey),
+    chain: l1Chain,
+    transport: http(l1RpcUrl),
+  });
 
   /** Attests the next checkpoint that is due. Returns whether the hub advanced to it. */
   const pass = async (): Promise<boolean> => {
     const [lastAttested, interval, oldestPeriod] = await Promise.all([
-      l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "domainBlockNumbers", args: [domainChainId] }),
-      l1.readContract({ address: hub, abi: HUB_CHECKPOINT_ABI, functionName: "checkpointIntervals", args: [domainChainId] }),
+      l1.readContract({
+        address: hub,
+        abi: HUB_CHECKPOINT_ABI,
+        functionName: "domainBlockNumbers",
+        args: [domainChainId],
+      }),
+      l1.readContract({
+        address: hub,
+        abi: HUB_CHECKPOINT_ABI,
+        functionName: "checkpointIntervals",
+        args: [domainChainId],
+      }),
       oldestUnattestedPeriod(l1, hub, domainChainId),
     ]);
     if (interval === 0n) throw new Error(`checkpoint: domain ${domainChainId} is not registered on ${hub}`);
@@ -63,7 +88,9 @@ async function main() {
       : nextCheckpointHeight(BigInt(lastAttested), BigInt(interval), finalized.number, oldestPeriod);
     if (height === null) {
       if (pollIntervalMs === undefined) {
-        console.log(`nothing to attest: last attested ${lastAttested}, interval ${interval}, finalized ${finalized.number}`);
+        console.log(
+          `nothing to attest: last attested ${lastAttested}, interval ${interval}, finalized ${finalized.number}`,
+        );
       }
       return false;
     }

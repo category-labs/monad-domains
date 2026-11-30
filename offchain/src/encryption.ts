@@ -34,10 +34,7 @@ const FRAME_VERSION = 0x01;
  */
 function transactionAssociatedData(domainChainId: bigint): Uint8Array {
   return hexToBytes(
-    encodeAbiParameters(
-      [{ type: "string" }, { type: "uint64" }],
-      ["monad-transaction-encryption-v1", domainChainId],
-    ),
+    encodeAbiParameters([{ type: "string" }, { type: "uint64" }], ["monad-transaction-encryption-v1", domainChainId]),
   );
 }
 

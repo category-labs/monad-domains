@@ -24,13 +24,16 @@ for (const encryptionPubKey of [undefined, "0x"] as const) {
       return Response.json({ jsonrpc: "2.0", id: request.id, result: results[method] });
     });
 
-    await assert.rejects(sequenceTransaction({
-      l1RpcUrl: "http://localhost:8545",
-      hub: "0x0000000000000000000000000000000000000001",
-      domainChainId: 7777n,
-      senderKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
-      nonce: 0,
-      encryptionPubKey,
-    }), /domain has no encryption public key/);
+    await assert.rejects(
+      sequenceTransaction({
+        l1RpcUrl: "http://localhost:8545",
+        hub: "0x0000000000000000000000000000000000000001",
+        domainChainId: 7777n,
+        senderKey: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+        nonce: 0,
+        encryptionPubKey,
+      }),
+      /domain has no encryption public key/,
+    );
   });
 }
