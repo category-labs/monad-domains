@@ -223,7 +223,14 @@ contract DomainToDomainTest is DomainTestBase {
         assertFalse(
             spoke.failedL1Messages(
                 MessageLib.hashMessage(
-                    MessageLib.Message(uint64(block.chainid), address(fromBridge), address(toBridge), data, nonce)
+                    MessageLib.Message(
+                        uint64(block.chainid),
+                        spoke.DOMAIN_CHAIN_ID(),
+                        address(fromBridge),
+                        address(toBridge),
+                        data,
+                        nonce
+                    )
                 )
             ),
             "deposit delivery failed"

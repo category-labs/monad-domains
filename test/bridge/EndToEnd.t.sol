@@ -59,7 +59,9 @@ contract DepositEndToEndTest is DomainTestBase {
         assertFalse(
             spoke.failedL1Messages(
                 MessageLib.hashMessage(
-                    MessageLib.Message(uint64(block.chainid), address(l1Bridge), address(domainBridge), data, nonce)
+                    MessageLib.Message(
+                        uint64(block.chainid), CHAIN_ID, address(l1Bridge), address(domainBridge), data, nonce
+                    )
                 )
             ),
             "deposit delivery failed"

@@ -174,7 +174,14 @@ contract DomainMessagingTest is DomainTestBase {
     function test_sendL1Message_recordsHashAndEmitsPreimage() public {
         bytes memory data = MessageLib.encodeTransfer(bob, address(0x1234), 100 ether);
         bytes32 expectedHash = MessageLib.hashMessage(
-            MessageLib.Message({sourceChainId: uint64(block.chainid), from: alice, to: bob, data: data, nonce: 0})
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: bob,
+                data: data,
+                nonce: 0
+            })
         );
 
         vm.expectEmit(address(hub));
@@ -201,7 +208,7 @@ contract DomainMessagingTest is DomainTestBase {
             hex"01",
             0,
             DELIVERY_FEE,
-            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), alice, bob, hex"01", 0))
+            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, bob, hex"01", 0))
         );
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(CHAIN_ID, bob, hex"01");
@@ -215,7 +222,7 @@ contract DomainMessagingTest is DomainTestBase {
             hex"01",
             0,
             DELIVERY_FEE,
-            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), alice, bob, hex"01", 0))
+            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), 4444, alice, bob, hex"01", 0))
         );
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(4444, bob, hex"01");
@@ -229,7 +236,7 @@ contract DomainMessagingTest is DomainTestBase {
             hex"01",
             1,
             DELIVERY_FEE,
-            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), alice, bob, hex"01", 1))
+            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, bob, hex"01", 1))
         );
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(CHAIN_ID, bob, hex"01");
@@ -250,7 +257,7 @@ contract DomainMessagingTest is DomainTestBase {
             hex"01",
             0,
             0.05 ether,
-            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), alice, bob, hex"01", 0))
+            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), 4444, alice, bob, hex"01", 0))
         );
         vm.prank(alice);
         hub.sendL1Message{value: 0.05 ether}(4444, bob, hex"01");
@@ -264,7 +271,7 @@ contract DomainMessagingTest is DomainTestBase {
         _registerDomain(hub, 8888, K1);
         bytes memory data = MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888)));
         MessageLib.Message memory message =
-            MessageLib.Message(uint64(block.chainid), address(hub), address(spoke), data, 0);
+            MessageLib.Message(uint64(block.chainid), CHAIN_ID, address(hub), address(spoke), data, 0);
 
         vm.expectEmit(address(hub));
         emit IDomainHub.L1MessageRecorded(
@@ -378,7 +385,7 @@ contract DomainMessagingTest is DomainTestBase {
         RecordingReceiver receiver = new RecordingReceiver();
         receiver.setRejecting(true);
         MessageLib.Message memory message =
-            MessageLib.Message(uint64(block.chainid), alice, address(receiver), hex"01", 0);
+            MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, address(receiver), hex"01", 0);
         bytes32 messageHash = MessageLib.hashMessage(message);
 
         vm.expectEmit(address(spoke));
@@ -403,6 +410,10 @@ contract DomainMessagingTest is DomainTestBase {
         );
         spoke.retryL1Message(message);
         assertTrue(spoke.failedL1Messages(messageHash));
+
+        // A retry naming another destination domain is a different message.
+        vm.expectRevert(IDomainSpoke.NotFailedMessage.selector);
+        spoke.retryL1Message(MessageLib.Message(uint64(block.chainid), 8888, alice, address(receiver), hex"01", 0));
 
         // Once the target accepts, anyone can re-execute the delivery.
         receiver.setRejecting(false);
@@ -461,7 +472,7 @@ contract DomainMessagingTest is DomainTestBase {
 
         for (uint256 i = 0; i < targets.length; i++) {
             bytes32 messageHash =
-                MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), alice, targets[i], data, i));
+                MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, targets[i], data, i));
             vm.expectEmit(address(spoke));
             emit IDomainSpoke.L1MessageRelayed(messageHash, uint64(block.chainid), alice, targets[i], i, false);
             vm.prank(spoke.SYSTEM_RELAYER());
@@ -492,8 +503,8 @@ contract DomainMessagingTest is DomainTestBase {
 
         // Deliveries not from the hub on the L1 fail and store nothing.
         MessageLib.Message memory wrongSender =
-            MessageLib.Message(uint64(block.chainid), alice, address(spoke), data, 0);
-        MessageLib.Message memory wrongChain = MessageLib.Message(8888, address(hub), address(spoke), data, 1);
+            MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, address(spoke), data, 0);
+        MessageLib.Message memory wrongChain = MessageLib.Message(8888, CHAIN_ID, address(hub), address(spoke), data, 1);
         vm.startPrank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(wrongSender.sourceChainId, wrongSender.from, wrongSender.to, wrongSender.data, 0);
         spoke.relayL1Message(wrongChain.sourceChainId, wrongChain.from, wrongChain.to, wrongChain.data, 1);
@@ -548,7 +559,12 @@ contract DomainMessagingTest is DomainTestBase {
         _registerDomain(hub, 8888, K1);
         bytes32 key = bytes32(hub.encryptionPubKeys(8888));
         MessageLib.Message memory message = MessageLib.Message(
-            uint64(block.chainid), address(hub), address(spoke), MessageLib.encodeEncryptionPubKey(8888, key), 0
+            uint64(block.chainid),
+            CHAIN_ID,
+            address(hub),
+            address(spoke),
+            MessageLib.encodeEncryptionPubKey(8888, key),
+            0
         );
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message{gas: 100_000}(message.sourceChainId, message.from, message.to, message.data, message.nonce);
@@ -564,9 +580,9 @@ contract DomainMessagingTest is DomainTestBase {
         EmptyRevertingReceiver emptyReverter = new EmptyRevertingReceiver();
         GasExhaustingReceiver oogReceiver = new GasExhaustingReceiver();
         MessageLib.Message memory emptyMsg =
-            MessageLib.Message(uint64(block.chainid), alice, address(emptyReverter), hex"01", 0);
+            MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, address(emptyReverter), hex"01", 0);
         MessageLib.Message memory oogMsg =
-            MessageLib.Message(uint64(block.chainid), alice, address(oogReceiver), hex"02", 1);
+            MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, address(oogReceiver), hex"02", 1);
 
         vm.startPrank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(emptyMsg.sourceChainId, emptyMsg.from, emptyMsg.to, emptyMsg.data, emptyMsg.nonce);
@@ -598,7 +614,7 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_retryL1Message_rejectsUnknownMessage() public {
         vm.expectRevert(IDomainSpoke.NotFailedMessage.selector);
-        spoke.retryL1Message(MessageLib.Message(uint64(block.chainid), alice, bob, hex"01", 0));
+        spoke.retryL1Message(MessageLib.Message(uint64(block.chainid), CHAIN_ID, alice, bob, hex"01", 0));
     }
 
     // ---------------------------------------------------------------------

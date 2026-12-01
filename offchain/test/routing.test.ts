@@ -149,6 +149,7 @@ test("plaintext encoding round-trips the sender, target and payload", () => {
 test("a forwarded envelope delivers as its plaintext", () => {
   assert.deepEqual(domainDeliveryEnvelope(routed, 3n, plaintext), {
     sourceChainId: routed.sourceChainId,
+    destinationChainId: routed.destinationChainId,
     from: plaintext.from,
     to: plaintext.to,
     data: plaintext.data,
