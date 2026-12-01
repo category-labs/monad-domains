@@ -225,6 +225,7 @@ contract DomainToDomainTest is DomainTestBase {
                 MessageLib.hashMessage(
                     MessageLib.Message({
                         sourceChainId: uint64(block.chainid),
+                        destinationChainId: spoke.DOMAIN_CHAIN_ID(),
                         from: address(fromBridge),
                         to: address(toBridge),
                         data: data,

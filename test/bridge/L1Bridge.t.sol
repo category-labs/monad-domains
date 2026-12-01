@@ -67,7 +67,12 @@ contract L1BridgeTest is DomainTestBase {
         bytes memory data = MessageLib.encodeTransfer(bob, address(token), 100 ether);
         bytes32 expectedHash = MessageLib.hashMessage(
             MessageLib.Message({
-                sourceChainId: uint64(block.chainid), from: address(bridge), to: DOMAIN_BRIDGE, data: data, nonce: 0
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: address(bridge),
+                to: DOMAIN_BRIDGE,
+                data: data,
+                nonce: 0
             })
         );
         vm.expectEmit(address(hub));
@@ -88,7 +93,12 @@ contract L1BridgeTest is DomainTestBase {
         bytes memory data = MessageLib.encodeTransfer(bob, address(token), 100 ether);
         bytes32 expectedHash = MessageLib.hashMessage(
             MessageLib.Message({
-                sourceChainId: uint64(block.chainid), from: address(bridge), to: DOMAIN_BRIDGE, data: data, nonce: 0
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: address(bridge),
+                to: DOMAIN_BRIDGE,
+                data: data,
+                nonce: 0
             })
         );
         uint256 before = hub.accruedFees(CHAIN_ID);

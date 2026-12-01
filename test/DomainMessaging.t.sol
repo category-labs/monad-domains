@@ -174,7 +174,14 @@ contract DomainMessagingTest is DomainTestBase {
     function test_sendL1Message_recordsHashAndEmitsPreimage() public {
         bytes memory data = MessageLib.encodeTransfer(bob, address(0x1234), 100 ether);
         bytes32 expectedHash = MessageLib.hashMessage(
-            MessageLib.Message({sourceChainId: uint64(block.chainid), from: alice, to: bob, data: data, nonce: 0})
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: bob,
+                data: data,
+                nonce: 0
+            })
         );
 
         vm.expectEmit(address(hub));
@@ -203,7 +210,12 @@ contract DomainMessagingTest is DomainTestBase {
             DELIVERY_FEE,
             MessageLib.hashMessage(
                 MessageLib.Message({
-                    sourceChainId: uint64(block.chainid), from: alice, to: bob, data: hex"01", nonce: 0
+                    sourceChainId: uint64(block.chainid),
+                    destinationChainId: CHAIN_ID,
+                    from: alice,
+                    to: bob,
+                    data: hex"01",
+                    nonce: 0
                 })
             )
         );
@@ -221,7 +233,12 @@ contract DomainMessagingTest is DomainTestBase {
             DELIVERY_FEE,
             MessageLib.hashMessage(
                 MessageLib.Message({
-                    sourceChainId: uint64(block.chainid), from: alice, to: bob, data: hex"01", nonce: 0
+                    sourceChainId: uint64(block.chainid),
+                    destinationChainId: 4444,
+                    from: alice,
+                    to: bob,
+                    data: hex"01",
+                    nonce: 0
                 })
             )
         );
@@ -239,7 +256,12 @@ contract DomainMessagingTest is DomainTestBase {
             DELIVERY_FEE,
             MessageLib.hashMessage(
                 MessageLib.Message({
-                    sourceChainId: uint64(block.chainid), from: alice, to: bob, data: hex"01", nonce: 1
+                    sourceChainId: uint64(block.chainid),
+                    destinationChainId: CHAIN_ID,
+                    from: alice,
+                    to: bob,
+                    data: hex"01",
+                    nonce: 1
                 })
             )
         );
@@ -264,7 +286,12 @@ contract DomainMessagingTest is DomainTestBase {
             0.05 ether,
             MessageLib.hashMessage(
                 MessageLib.Message({
-                    sourceChainId: uint64(block.chainid), from: alice, to: bob, data: hex"01", nonce: 0
+                    sourceChainId: uint64(block.chainid),
+                    destinationChainId: 4444,
+                    from: alice,
+                    to: bob,
+                    data: hex"01",
+                    nonce: 0
                 })
             )
         );
@@ -280,7 +307,12 @@ contract DomainMessagingTest is DomainTestBase {
         _registerDomain(hub, 8888, K1);
         bytes memory data = MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888)));
         MessageLib.Message memory message = MessageLib.Message({
-            sourceChainId: uint64(block.chainid), from: address(hub), to: DOMAIN_SPOKE, data: data, nonce: 0
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: address(hub),
+            to: DOMAIN_SPOKE,
+            data: data,
+            nonce: 0
         });
 
         vm.expectEmit(address(hub));
@@ -395,7 +427,12 @@ contract DomainMessagingTest is DomainTestBase {
         RecordingReceiver receiver = new RecordingReceiver();
         receiver.setRejecting(true);
         MessageLib.Message memory message = MessageLib.Message({
-            sourceChainId: uint64(block.chainid), from: alice, to: address(receiver), data: hex"01", nonce: 0
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: alice,
+            to: address(receiver),
+            data: hex"01",
+            nonce: 0
         });
         bytes32 messageHash = MessageLib.hashMessage(message);
 
@@ -421,6 +458,19 @@ contract DomainMessagingTest is DomainTestBase {
         );
         spoke.retryL1Message(message);
         assertTrue(spoke.failedL1Messages(messageHash));
+
+        // A retry naming another destination domain is a different message.
+        vm.expectRevert(IDomainSpoke.NotFailedMessage.selector);
+        spoke.retryL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: 8888,
+                from: alice,
+                to: address(receiver),
+                data: hex"01",
+                nonce: 0
+            })
+        );
 
         // Once the target accepts, anyone can re-execute the delivery.
         receiver.setRejecting(false);
@@ -480,7 +530,12 @@ contract DomainMessagingTest is DomainTestBase {
         for (uint256 i = 0; i < targets.length; i++) {
             bytes32 messageHash = MessageLib.hashMessage(
                 MessageLib.Message({
-                    sourceChainId: uint64(block.chainid), from: alice, to: targets[i], data: data, nonce: i
+                    sourceChainId: uint64(block.chainid),
+                    destinationChainId: CHAIN_ID,
+                    from: alice,
+                    to: targets[i],
+                    data: data,
+                    nonce: i
                 })
             );
             vm.expectEmit(address(spoke));
@@ -513,10 +568,21 @@ contract DomainMessagingTest is DomainTestBase {
 
         // Deliveries not from the hub on the L1 fail and store nothing.
         MessageLib.Message memory wrongSender = MessageLib.Message({
-            sourceChainId: uint64(block.chainid), from: alice, to: address(spoke), data: data, nonce: 0
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: alice,
+            to: address(spoke),
+            data: data,
+            nonce: 0
         });
-        MessageLib.Message memory wrongChain =
-            MessageLib.Message({sourceChainId: 8888, from: address(hub), to: address(spoke), data: data, nonce: 1});
+        MessageLib.Message memory wrongChain = MessageLib.Message({
+            sourceChainId: 8888,
+            destinationChainId: CHAIN_ID,
+            from: address(hub),
+            to: address(spoke),
+            data: data,
+            nonce: 1
+        });
         vm.startPrank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(wrongSender.sourceChainId, wrongSender.from, wrongSender.to, wrongSender.data, 0);
         spoke.relayL1Message(wrongChain.sourceChainId, wrongChain.from, wrongChain.to, wrongChain.data, 1);
@@ -572,6 +638,7 @@ contract DomainMessagingTest is DomainTestBase {
         bytes32 key = bytes32(hub.encryptionPubKeys(8888));
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
             from: address(hub),
             to: address(spoke),
             data: MessageLib.encodeEncryptionPubKey(8888, key),
@@ -591,10 +658,20 @@ contract DomainMessagingTest is DomainTestBase {
         EmptyRevertingReceiver emptyReverter = new EmptyRevertingReceiver();
         GasExhaustingReceiver oogReceiver = new GasExhaustingReceiver();
         MessageLib.Message memory emptyMsg = MessageLib.Message({
-            sourceChainId: uint64(block.chainid), from: alice, to: address(emptyReverter), data: hex"01", nonce: 0
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: alice,
+            to: address(emptyReverter),
+            data: hex"01",
+            nonce: 0
         });
         MessageLib.Message memory oogMsg = MessageLib.Message({
-            sourceChainId: uint64(block.chainid), from: alice, to: address(oogReceiver), data: hex"02", nonce: 1
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: alice,
+            to: address(oogReceiver),
+            data: hex"02",
+            nonce: 1
         });
 
         vm.startPrank(spoke.SYSTEM_RELAYER());
@@ -628,7 +705,14 @@ contract DomainMessagingTest is DomainTestBase {
     function test_retryL1Message_rejectsUnknownMessage() public {
         vm.expectRevert(IDomainSpoke.NotFailedMessage.selector);
         spoke.retryL1Message(
-            MessageLib.Message({sourceChainId: uint64(block.chainid), from: alice, to: bob, data: hex"01", nonce: 0})
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: bob,
+                data: hex"01",
+                nonce: 0
+            })
         );
     }
 

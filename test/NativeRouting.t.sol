@@ -134,7 +134,9 @@ contract NativeRoutingTest is DomainTestBase {
         (bool opened, address from, address to, bytes memory data) =
             _openMessage(ciphertext, source, destination, sourceNonce, bytes32(hub.encryptionPubKeys(destination)));
         assertTrue(opened, "the destination client must open the forwarded ciphertext");
-        return MessageLib.Message({sourceChainId: source, from: from, to: to, data: data, nonce: nonce});
+        return MessageLib.Message({
+            sourceChainId: source, destinationChainId: destination, from: from, to: to, data: data, nonce: nonce
+        });
     }
 
     /// @dev Attests everything spoke A recorded since the last attestation as one batch and
@@ -562,8 +564,9 @@ contract NativeRoutingTest is DomainTestBase {
         // Even the same sender address on L1 cannot claim source domain A.
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(B, address(receiver), hex"");
-        MessageLib.Message memory forged =
-            MessageLib.Message({sourceChainId: uint64(L1), from: alice, to: address(receiver), data: hex"", nonce: 0});
+        MessageLib.Message memory forged = MessageLib.Message({
+            sourceChainId: uint64(L1), destinationChainId: B, from: alice, to: address(receiver), data: hex"", nonce: 0
+        });
         _deliver(forged);
         assertEq(receiver.calls(), 0);
         assertTrue(spokeB.failedL1Messages(MessageLib.hashMessage(forged)));
@@ -584,7 +587,14 @@ contract NativeRoutingTest is DomainTestBase {
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(B, address(receiver), hex"11");
         _deliver(
-            MessageLib.Message({sourceChainId: uint64(L1), from: alice, to: address(receiver), data: hex"11", nonce: 0})
+            MessageLib.Message({
+                sourceChainId: uint64(L1),
+                destinationChainId: B,
+                from: alice,
+                to: address(receiver),
+                data: hex"11",
+                nonce: 0
+            })
         );
         assertEq(receiver.source(), L1);
         assertEq(receiver.sender(), alice);

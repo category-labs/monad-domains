@@ -113,6 +113,7 @@ export function domainDeliveryEnvelope(
 ): Message {
   return {
     sourceChainId: message.sourceChainId,
+    destinationChainId: message.destinationChainId,
     from: plaintext.from,
     to: plaintext.to,
     data: plaintext.data,
@@ -126,18 +127,26 @@ export function domainDeliveryEnvelope(
  */
 export interface Message {
   sourceChainId: bigint;
+  destinationChainId: bigint;
   from: Address;
   to: Address;
   data: Hex;
   nonce: bigint;
 }
 
-/** `keccak256(abi.encodePacked(sourceChainId, from, to, keccak256(data), nonce))`. */
+/** `keccak256(abi.encodePacked(sourceChainId, destinationChainId, from, to, keccak256(data), nonce))`. */
 export function hashMessage(message: Message): Hex {
   return keccak256(
     encodePacked(
-      ["uint64", "address", "address", "bytes32", "uint256"],
-      [message.sourceChainId, message.from, message.to, keccak256(message.data), message.nonce],
+      ["uint64", "uint64", "address", "address", "bytes32", "uint256"],
+      [
+        message.sourceChainId,
+        message.destinationChainId,
+        message.from,
+        message.to,
+        keccak256(message.data),
+        message.nonce,
+      ],
     ),
   );
 }

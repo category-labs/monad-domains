@@ -68,15 +68,31 @@ export interface MessageProof<T = DomainMessage> {
 }
 
 function toRecorded(log: {
-  args: { sourceChainId?: bigint; from?: Address; to?: Address; data?: Hex; nonce?: bigint; messageHash?: Hex };
+  args: {
+    domainChainId?: bigint;
+    sourceChainId?: bigint;
+    from?: Address;
+    to?: Address;
+    data?: Hex;
+    nonce?: bigint;
+    messageHash?: Hex;
+  };
   blockNumber: bigint;
   logIndex: number;
 }): RecordedMessage {
-  const { sourceChainId, from, to, data, nonce, messageHash } = log.args;
-  if (sourceChainId === undefined || !from || !to || data === undefined || nonce === undefined || !messageHash) {
+  const { domainChainId, sourceChainId, from, to, data, nonce, messageHash } = log.args;
+  if (
+    domainChainId === undefined ||
+    sourceChainId === undefined ||
+    !from ||
+    !to ||
+    data === undefined ||
+    nonce === undefined ||
+    !messageHash
+  ) {
     throw new Error("prover: incomplete event log");
   }
-  const message: Message = { sourceChainId, from, to, data, nonce };
+  const message: Message = { sourceChainId, destinationChainId: domainChainId, from, to, data, nonce };
   const computed = hashMessage(message);
   if (computed.toLowerCase() !== messageHash.toLowerCase()) {
     throw new Error(`prover: event messageHash mismatch (computed ${computed}, recorded ${messageHash})`);

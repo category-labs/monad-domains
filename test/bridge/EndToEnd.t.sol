@@ -61,6 +61,7 @@ contract DepositEndToEndTest is DomainTestBase {
                 MessageLib.hashMessage(
                     MessageLib.Message({
                         sourceChainId: uint64(block.chainid),
+                        destinationChainId: CHAIN_ID,
                         from: address(l1Bridge),
                         to: address(domainBridge),
                         data: data,
