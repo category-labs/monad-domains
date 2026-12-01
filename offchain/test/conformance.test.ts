@@ -21,13 +21,14 @@ import { inputQueueStateSlot, stateTransitionDigest } from "../src/checkpoint.js
  * MerkleTreeLib via a forge script). The TS implementation must reproduce them
  * byte-for-byte, or on-chain verification of off-chain proofs would fail.
  *
- * Message i: sourceChainId=1, from=0x1000+i, to=0x2000+i, data=encodeTransfer(0x3000+i, 0x4000+i,
- * (i+1)*1e18), nonce=i.
+ * Message i: sourceChainId=1, destinationChainId=7777, from=0x1000+i, to=0x2000+i,
+ * data=encodeTransfer(0x3000+i, 0x4000+i, (i+1)*1e18), nonce=i.
  */
 function vectorMessage(i: number): Message {
   const addr = (base: number): Address => toHex(base + i, { size: 20 }) as Address;
   return {
     sourceChainId: 1n,
+    destinationChainId: 7777n,
     from: addr(0x1000),
     to: addr(0x2000),
     data: encodeTransfer(addr(0x3000), addr(0x4000), BigInt(i + 1) * 10n ** 18n),
@@ -36,43 +37,43 @@ function vectorMessage(i: number): Message {
 }
 
 const EXPECTED_LEAVES = [
-  "0x5f9026553b479ab6c7f6634745aafb4b320183912787adc801e2b85d4ccdefc2",
-  "0x4e7dd7d1a45c3d0c283bd8874f54593128978f924c6f2a1cad2e6abac8efb487",
-  "0xe099960fbea6b5751bd0210e723748e7f24896cc9b95bec55c10d485068b1b90",
-  "0xec5fd527abb2f61f8d723e20faf304273ff0008d7b14db82eafcc7f4eb5e93d0",
-  "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
+  "0x08548102bde9d5f0068f47810b25ee91564645862dab30a200368a75a2396bd1",
+  "0x32f2dc25511648689b5fc9eaa60a76b300d0045029bd9c1850e6e8c753a95392",
+  "0xd11a638cb50ac722af623420af5c8c6a6bea0969706a2449667789fc972f23ee",
+  "0x1b967f093c1e66bdba550f54719ae2cd5ebe241bce8601f7d4ecef07d885fb34",
+  "0x8888f0649514c81dfb43e23609eeb68ffc01ed05bf678d95f7041f7a757600af",
 ] as const satisfies readonly Hex[];
 
 const EXPECTED_ROOTS = [
-  "0x5f9026553b479ab6c7f6634745aafb4b320183912787adc801e2b85d4ccdefc2",
-  "0x264718a72384f78611e6e995979382477d986cace07e7ddb632732d81232131c",
-  "0xf33db6dfaad9d1ad78d4f408cf972587d2c885b774e7bde4959345b04f0fb8f9",
-  "0xb9d10b8e3cddb9737ed70140f7d307cb1ca20a6e6f1fb73532cfd852e4937921",
-  "0x2aca8eb7e9cd1ffdadf270fce3bce105093e15369396f498edbd8bf0cb673056",
+  "0x08548102bde9d5f0068f47810b25ee91564645862dab30a200368a75a2396bd1",
+  "0x29f4a052b76b5451b5fdd2ceccd929ce26a82db24681c1154ddaf66ddce17af2",
+  "0x6bf5be01eb4113033f598cbcb670f6a347edb0ae582badc79d9929729f3b7fef",
+  "0x25df9d5ce2b11473477c87db734747be55046de3b5f0d555109e5976737d23df",
+  "0x1cae216123ce09c595fa46994137b81a2bb66f81e59920f4fc701c14b11c625f",
 ] as const satisfies readonly Hex[];
 
 const EXPECTED_PROOFS: Hex[][] = [
   [
-    "0x4e7dd7d1a45c3d0c283bd8874f54593128978f924c6f2a1cad2e6abac8efb487",
-    "0x0fc25524c0830fe6ecfcf8a737a78522640d9ced6da96d331b5c722140bc9aec",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
+    "0x32f2dc25511648689b5fc9eaa60a76b300d0045029bd9c1850e6e8c753a95392",
+    "0x32b1f647252ca39ecefa2a279caeddf6fe223eca93c1a6932dd51d4bf28fd323",
+    "0x8888f0649514c81dfb43e23609eeb68ffc01ed05bf678d95f7041f7a757600af",
   ],
   [
-    "0x5f9026553b479ab6c7f6634745aafb4b320183912787adc801e2b85d4ccdefc2",
-    "0x0fc25524c0830fe6ecfcf8a737a78522640d9ced6da96d331b5c722140bc9aec",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
+    "0x08548102bde9d5f0068f47810b25ee91564645862dab30a200368a75a2396bd1",
+    "0x32b1f647252ca39ecefa2a279caeddf6fe223eca93c1a6932dd51d4bf28fd323",
+    "0x8888f0649514c81dfb43e23609eeb68ffc01ed05bf678d95f7041f7a757600af",
   ],
   [
-    "0xec5fd527abb2f61f8d723e20faf304273ff0008d7b14db82eafcc7f4eb5e93d0",
-    "0x264718a72384f78611e6e995979382477d986cace07e7ddb632732d81232131c",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
+    "0x1b967f093c1e66bdba550f54719ae2cd5ebe241bce8601f7d4ecef07d885fb34",
+    "0x29f4a052b76b5451b5fdd2ceccd929ce26a82db24681c1154ddaf66ddce17af2",
+    "0x8888f0649514c81dfb43e23609eeb68ffc01ed05bf678d95f7041f7a757600af",
   ],
   [
-    "0xe099960fbea6b5751bd0210e723748e7f24896cc9b95bec55c10d485068b1b90",
-    "0x264718a72384f78611e6e995979382477d986cace07e7ddb632732d81232131c",
-    "0x6437daff75e946f79fb2ae774816c6f97dfa52a7430c8cb2f7d4f9e372e00a15",
+    "0xd11a638cb50ac722af623420af5c8c6a6bea0969706a2449667789fc972f23ee",
+    "0x29f4a052b76b5451b5fdd2ceccd929ce26a82db24681c1154ddaf66ddce17af2",
+    "0x8888f0649514c81dfb43e23609eeb68ffc01ed05bf678d95f7041f7a757600af",
   ],
-  ["0xb9d10b8e3cddb9737ed70140f7d307cb1ca20a6e6f1fb73532cfd852e4937921"],
+  ["0x25df9d5ce2b11473477c87db734747be55046de3b5f0d555109e5976737d23df"],
 ];
 
 test("hashMessage matches Solidity MessageLib for all vector messages", () => {
@@ -136,7 +137,7 @@ test("stateTransitionDigest matches DomainHub.stateTransitionDigest", () => {
     newBlockHash: keccak256(toHex("block hash")),
     domainAnchor: EXPECTED_ROOTS[4],
   });
-  assert.equal(digest, "0xd77443a084ac6dc2079c8be19b955cef936d23dd7b67c590f798896f20732f6f");
+  assert.equal(digest, "0xd81fe6915b751d9bb7851c5773bc724c1f6982f02e914d0197db4333c136d76f");
 });
 
 /**

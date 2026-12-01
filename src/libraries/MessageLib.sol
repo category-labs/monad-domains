@@ -48,21 +48,30 @@ library MessageLib {
     }
 
     /// @notice Shared delivery envelope for L1-origin and forwarded domain messages. The hub
-    /// authenticates sourceChainId and assigns a destination queue nonce; `from` is the L1 sender
-    /// the hub recorded, or the sender a forwarded ciphertext opens to.
+    /// authenticates sourceChainId and assigns a nonce in destinationChainId's queue; `from` is
+    /// the L1 sender the hub recorded, or the sender a forwarded ciphertext opens to.
     /// `to` is always the destination application; data is its original payload.
     struct Message {
         uint64 sourceChainId;
+        uint64 destinationChainId;
         address from;
         address to;
         bytes data;
         uint256 nonce;
     }
 
-    /// @notice Delivery hash binds the authenticated origin, target, payload and queue nonce.
+    /// @notice Delivery hash binds the authenticated origin, the destination domain, target,
+    /// payload and queue nonce.
     function hashMessage(Message memory message) internal pure returns (bytes32) {
         return keccak256(
-            abi.encodePacked(message.sourceChainId, message.from, message.to, keccak256(message.data), message.nonce)
+            abi.encodePacked(
+                message.sourceChainId,
+                message.destinationChainId,
+                message.from,
+                message.to,
+                keccak256(message.data),
+                message.nonce
+            )
         );
     }
 

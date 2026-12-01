@@ -421,7 +421,14 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         );
         accruedFees[domainChainId] += fee;
         bytes32 messageHash = MessageLib.hashMessage(
-            MessageLib.Message({sourceChainId: sourceChainId, from: from, to: to, data: data, nonce: nonce})
+            MessageLib.Message({
+                sourceChainId: sourceChainId,
+                destinationChainId: domainChainId,
+                from: from,
+                to: to,
+                data: data,
+                nonce: nonce
+            })
         );
         emit L1MessageRecorded(domainChainId, sourceChainId, from, to, data, nonce, fee, messageHash);
     }

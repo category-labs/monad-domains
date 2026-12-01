@@ -22,6 +22,7 @@ contract GenVectors is Script {
         for (uint256 i = 0; i < 5; i++) {
             MessageLib.Message memory m = MessageLib.Message({
                 sourceChainId: 1,
+                destinationChainId: VECTOR_DOMAIN,
                 from: address(uint160(0x1000 + i)),
                 to: address(uint160(0x2000 + i)),
                 data: MessageLib.encodeTransfer(
