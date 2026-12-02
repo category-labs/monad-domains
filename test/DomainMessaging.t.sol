@@ -389,18 +389,68 @@ contract DomainMessagingTest is DomainTestBase {
     // Protocol delivery of L1 messages
     // ---------------------------------------------------------------------
 
+    /// @dev The execution client builds this call itself, so its selector and layout are part of
+    /// the protocol: the selector, then the ABI encoding of the envelope `retryL1Message` takes.
+    function test_relayL1Message_systemTransactionEncoding() public view {
+        assertEq(IDomainSpoke.relayL1Message.selector, bytes4(0x085c18b5));
+        assertEq(
+            abi.encodeCall(
+                IDomainSpoke.relayL1Message,
+                (MessageLib.Message({
+                        sourceChainId: 1, destinationChainId: 2, from: alice, to: bob, data: hex"01", nonce: 7
+                    }))
+            ),
+            abi.encodePacked(
+                bytes4(0x085c18b5),
+                uint256(0x20), // offset of the envelope
+                abi.encode(uint64(1), uint64(2), alice, bob),
+                uint256(0xc0), // offset of `data` within the envelope
+                uint256(7), // nonce
+                uint256(1), // length of `data`
+                bytes32(hex"01") // `data`, padded to a word
+            )
+        );
+    }
+
     function test_relayL1Message_onlySystemRelayer() public {
         vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, stranger));
-        spoke.relayL1Message(uint64(block.chainid), alice, bob, hex"01", 0);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: bob,
+                data: hex"01",
+                nonce: 0
+            })
+        );
     }
 
     function test_relayL1Message_deliversInOrder() public {
         RecordingReceiver receiver = new RecordingReceiver();
 
         vm.startPrank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), alice, address(receiver), hex"01", 0);
-        spoke.relayL1Message(uint64(block.chainid), bob, address(receiver), hex"02", 1);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: address(receiver),
+                data: hex"01",
+                nonce: 0
+            })
+        );
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: bob,
+                to: address(receiver),
+                data: hex"02",
+                nonce: 1
+            })
+        );
         vm.stopPrank();
 
         assertEq(spoke.nextL1Nonce(), 2);
@@ -412,14 +462,41 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_relayL1Message_rejectsReplayedOrRegressedNonce() public {
         vm.startPrank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), alice, bob, hex"01", 3);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: bob,
+                data: hex"01",
+                nonce: 3
+            })
+        );
 
         // Nonces are strictly increasing: a delivered nonce cannot be replayed and no earlier
         // nonce can be delivered afterwards.
         vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 4));
-        spoke.relayL1Message(uint64(block.chainid), alice, bob, hex"01", 3);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: bob,
+                data: hex"01",
+                nonce: 3
+            })
+        );
         vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 4));
-        spoke.relayL1Message(uint64(block.chainid), alice, bob, hex"02", 1);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: bob,
+                data: hex"02",
+                nonce: 1
+            })
+        );
         vm.stopPrank();
     }
 
@@ -439,7 +516,16 @@ contract DomainMessagingTest is DomainTestBase {
         vm.expectEmit(address(spoke));
         emit IDomainSpoke.L1MessageRelayed(messageHash, uint64(block.chainid), alice, address(receiver), 0, false);
         vm.prank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), alice, address(receiver), hex"01", 0);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: address(receiver),
+                data: hex"01",
+                nonce: 0
+            })
+        );
 
         // The failure is recorded and the queue moved past it.
         assertTrue(spoke.failedL1Messages(messageHash));
@@ -494,8 +580,26 @@ contract DomainMessagingTest is DomainTestBase {
         // Nonce 1 is an undecryptable encrypted message: the client never delivers it, and
         // the delivery of nonce 2 consumes the gap.
         vm.startPrank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), alice, address(receiver), hex"01", 0);
-        spoke.relayL1Message(uint64(block.chainid), bob, address(receiver), hex"02", 2);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: address(receiver),
+                data: hex"01",
+                nonce: 0
+            })
+        );
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: bob,
+                to: address(receiver),
+                data: hex"02",
+                nonce: 2
+            })
+        );
         vm.stopPrank();
 
         assertEq(spoke.nextL1Nonce(), 3);
@@ -504,7 +608,16 @@ contract DomainMessagingTest is DomainTestBase {
         // The skipped nonce is consumed for good: it cannot be delivered afterwards.
         vm.prank(spoke.SYSTEM_RELAYER());
         vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 3));
-        spoke.relayL1Message(uint64(block.chainid), alice, address(receiver), hex"03", 1);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: address(receiver),
+                data: hex"03",
+                nonce: 1
+            })
+        );
     }
 
     function test_relayL1Message_forwardsAllButTheReserve() public {
@@ -516,7 +629,16 @@ contract DomainMessagingTest is DomainTestBase {
         for (uint256 i = 0; i < 2; i++) {
             uint256 limit = (i + 1) * 1_000_000;
             vm.prank(spoke.SYSTEM_RELAYER());
-            spoke.relayL1Message{gas: limit}(uint64(block.chainid), alice, address(receiver), hex"01", i);
+            spoke.relayL1Message{gas: limit}(
+                MessageLib.Message({
+                    sourceChainId: uint64(block.chainid),
+                    destinationChainId: CHAIN_ID,
+                    from: alice,
+                    to: address(receiver),
+                    data: hex"01",
+                    nonce: i
+                })
+            );
             assertGt(receiver.lastGas(), limit - reserve - 100_000);
             assertLt(receiver.lastGas(), limit - reserve);
         }
@@ -541,7 +663,16 @@ contract DomainMessagingTest is DomainTestBase {
             vm.expectEmit(address(spoke));
             emit IDomainSpoke.L1MessageRelayed(messageHash, uint64(block.chainid), alice, targets[i], i, false);
             vm.prank(spoke.SYSTEM_RELAYER());
-            spoke.relayL1Message{gas: gas}(uint64(block.chainid), alice, targets[i], data, i);
+            spoke.relayL1Message{gas: gas}(
+                MessageLib.Message({
+                    sourceChainId: uint64(block.chainid),
+                    destinationChainId: CHAIN_ID,
+                    from: alice,
+                    to: targets[i],
+                    data: data,
+                    nonce: i
+                })
+            );
             assertTrue(spoke.failedL1Messages(messageHash));
         }
         assertEq(spoke.nextL1Nonce(), 2);
@@ -552,7 +683,16 @@ contract DomainMessagingTest is DomainTestBase {
 
         vm.prank(spoke.SYSTEM_RELAYER());
         vm.expectRevert(IDomainSpoke.InsufficientDeliveryGas.selector);
-        spoke.relayL1Message{gas: 70_000}(uint64(block.chainid), alice, address(receiver), hex"01", 0);
+        spoke.relayL1Message{gas: 70_000}(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: alice,
+                to: address(receiver),
+                data: hex"01",
+                nonce: 0
+            })
+        );
         assertEq(spoke.nextL1Nonce(), 0);
     }
 
@@ -584,8 +724,8 @@ contract DomainMessagingTest is DomainTestBase {
             nonce: 1
         });
         vm.startPrank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(wrongSender.sourceChainId, wrongSender.from, wrongSender.to, wrongSender.data, 0);
-        spoke.relayL1Message(wrongChain.sourceChainId, wrongChain.from, wrongChain.to, wrongChain.data, 1);
+        spoke.relayL1Message(wrongSender);
+        spoke.relayL1Message(wrongChain);
         vm.stopPrank();
         assertEq(spoke.encryptionPubKeys(8888), bytes32(0));
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(wrongSender)));
@@ -617,7 +757,16 @@ contract DomainMessagingTest is DomainTestBase {
         vm.expectEmit(address(spoke));
         emit IDomainSpoke.EncryptionPubKeySet(8888, key);
         vm.prank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), address(hub), address(spoke), data, 2);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: address(hub),
+                to: address(spoke),
+                data: data,
+                nonce: 2
+            })
+        );
         assertEq(spoke.encryptionPubKeys(8888), key);
         assertEq(spoke.nextL1Nonce(), 3);
     }
@@ -645,7 +794,7 @@ contract DomainMessagingTest is DomainTestBase {
             nonce: 0
         });
         vm.prank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message{gas: 100_000}(message.sourceChainId, message.from, message.to, message.data, message.nonce);
+        spoke.relayL1Message{gas: 100_000}(message);
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
         assertEq(spoke.encryptionPubKeys(8888), bytes32(0));
 
@@ -675,8 +824,8 @@ contract DomainMessagingTest is DomainTestBase {
         });
 
         vm.startPrank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(emptyMsg.sourceChainId, emptyMsg.from, emptyMsg.to, emptyMsg.data, emptyMsg.nonce);
-        spoke.relayL1Message{gas: 1_000_000}(oogMsg.sourceChainId, oogMsg.from, oogMsg.to, oogMsg.data, oogMsg.nonce);
+        spoke.relayL1Message(emptyMsg);
+        spoke.relayL1Message{gas: 1_000_000}(oogMsg);
         vm.stopPrank();
 
         vm.expectRevert(

@@ -142,26 +142,17 @@ contract DomainSpoke is IDomainSpoke {
     // Delivery of L1 messages (protocol system transactions)
     // ---------------------------------------------------------------------
 
-    function relayL1Message(uint64 sourceChainId, address from, address to, bytes calldata data, uint256 nonce)
-        external
-        onlySystem
-    {
-        require(sourceChainId != DOMAIN_CHAIN_ID, SameDomain());
+    function relayL1Message(MessageLib.Message memory message) external onlySystem {
+        require(message.sourceChainId != DOMAIN_CHAIN_ID, SameDomain());
+        require(message.destinationChainId == DOMAIN_CHAIN_ID, WrongDestination());
+        uint256 nonce = message.nonce;
         uint256 nextNonce = nextL1Nonce;
         require(nonce >= nextNonce, OutOfOrderNonce(nextNonce));
         nextL1Nonce = nonce + 1;
-        MessageLib.Message memory message = MessageLib.Message({
-            sourceChainId: sourceChainId,
-            destinationChainId: DOMAIN_CHAIN_ID,
-            from: from,
-            to: to,
-            data: data,
-            nonce: nonce
-        });
         bytes32 messageHash = MessageLib.hashMessage(message);
-        bool success = to.code.length != 0 && _callReceiver(message, DELIVERY_GAS_RESERVE);
+        bool success = message.to.code.length != 0 && _callReceiver(message, DELIVERY_GAS_RESERVE);
         if (!success) failedL1Messages[messageHash] = true;
-        emit L1MessageRelayed(messageHash, sourceChainId, from, to, nonce, success);
+        emit L1MessageRelayed(messageHash, message.sourceChainId, message.from, message.to, nonce, success);
     }
 
     function retryL1Message(MessageLib.Message calldata message) external {

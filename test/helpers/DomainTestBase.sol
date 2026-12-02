@@ -320,7 +320,16 @@ abstract contract DomainTestBase is Test {
         bytes32 key = bytes32(hub.encryptionPubKeys(keyChainId));
         bytes memory data = MessageLib.encodeEncryptionPubKey(keyChainId, key);
         vm.prank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), address(hub), address(spoke), data, nonce);
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: domainChainId,
+                from: address(hub),
+                to: address(spoke),
+                data: data,
+                nonce: nonce
+            })
+        );
         assertEq(spoke.encryptionPubKeys(keyChainId), key, "encryption public key not delivered");
     }
 }

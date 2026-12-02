@@ -216,25 +216,17 @@ contract DomainToDomainTest is DomainTestBase {
         address recipient,
         uint256 amount
     ) internal {
-        uint256 nonce = spoke.nextL1Nonce();
-        bytes memory data = MessageLib.encodeTransfer(recipient, address(token), amount);
+        MessageLib.Message memory message = MessageLib.Message({
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: spoke.DOMAIN_CHAIN_ID(),
+            from: address(fromBridge),
+            to: address(toBridge),
+            data: MessageLib.encodeTransfer(recipient, address(token), amount),
+            nonce: spoke.nextL1Nonce()
+        });
         vm.prank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), address(fromBridge), address(toBridge), data, nonce);
-        assertFalse(
-            spoke.failedL1Messages(
-                MessageLib.hashMessage(
-                    MessageLib.Message({
-                        sourceChainId: uint64(block.chainid),
-                        destinationChainId: spoke.DOMAIN_CHAIN_ID(),
-                        from: address(fromBridge),
-                        to: address(toBridge),
-                        data: data,
-                        nonce: nonce
-                    })
-                )
-            ),
-            "deposit delivery failed"
-        );
+        spoke.relayL1Message(message);
+        assertFalse(spoke.failedL1Messages(MessageLib.hashMessage(message)), "deposit delivery failed");
     }
 
     /// @dev Burns `amount` of the bridged token on domain A and has the validator attest the
