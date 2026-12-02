@@ -54,7 +54,9 @@ contract DepositEndToEndTest is DomainTestBase {
         uint256 nonce = spoke.nextL1Nonce();
         bytes memory data = MessageLib.encodeTransfer(recipient, address(token), amount);
         vm.prank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), address(l1Bridge), address(domainBridge), data, nonce);
+        spoke.relayL1Message(
+            MessageLib.Message(uint64(block.chainid), address(l1Bridge), address(domainBridge), data, nonce)
+        );
         assertFalse(
             spoke.failedL1Messages(
                 MessageLib.hashMessage(

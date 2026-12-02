@@ -116,9 +116,7 @@ contract BridgeHandler is DomainTestBase {
         ghost_inFlightDeposits -= pending.amount;
 
         vm.prank(SPOKE.SYSTEM_RELAYER());
-        SPOKE.relayL1Message(
-            uint64(block.chainid), pending.message.from, pending.message.to, pending.message.data, pending.message.nonce
-        );
+        SPOKE.relayL1Message(pending.message);
         require(!SPOKE.failedL1Messages(pending.messageHash), "handler: deposit delivery failed");
     }
 

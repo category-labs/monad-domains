@@ -155,18 +155,17 @@ contract DomainSpoke is IDomainSpoke {
     // Delivery of L1 messages (protocol system transactions)
     // ---------------------------------------------------------------------
 
-    function relayL1Message(uint64 sourceChainId, address from, address to, bytes calldata data, uint256 nonce)
-        external
-        onlySystem
-    {
-        if (sourceChainId == DOMAIN_CHAIN_ID) revert InvalidSource();
+    function relayL1Message(MessageLib.Message calldata message) external onlySystem {
+        if (message.sourceChainId == DOMAIN_CHAIN_ID) revert InvalidSource();
+        uint256 nonce = message.nonce;
         if (nonce < nextL1Nonce) revert OutOfOrderNonce();
         nextL1Nonce = nonce + 1;
-        MessageLib.Message memory message = MessageLib.Message(sourceChainId, from, to, data, nonce);
-        bytes32 messageHash = MessageLib.hashMessage(message);
-        bool success = to.code.length != 0 && _callReceiver(message, DELIVERY_GAS_RESERVE);
+        // One copy to memory serves both the hash and the receiver call.
+        MessageLib.Message memory delivery = message;
+        bytes32 messageHash = MessageLib.hashMessage(delivery);
+        bool success = delivery.to.code.length != 0 && _callReceiver(delivery, DELIVERY_GAS_RESERVE);
         if (!success) failedL1Messages[messageHash] = true;
-        emit L1MessageRelayed(messageHash, sourceChainId, from, to, nonce, success);
+        emit L1MessageRelayed(messageHash, delivery.sourceChainId, delivery.from, delivery.to, nonce, success);
     }
 
     function retryL1Message(MessageLib.Message calldata message) external {
