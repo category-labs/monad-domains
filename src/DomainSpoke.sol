@@ -19,6 +19,8 @@ contract DomainSpoke is IDomainSpoke {
     error DeploymentFailed();
     error PolicyHasNoCode();
     error InvalidSelfPolicy();
+    error PolicyHasAccessPolicy();
+    error UnauthorizedPolicy();
     error InvalidSource();
     error OutOfOrderNonce();
     error NotFailedMessage();
@@ -119,12 +121,21 @@ contract DomainSpoke is IDomainSpoke {
     }
 
     /// @dev Validate and store the policy, then emit `AccessPolicySet`. Authorization is enforced
-    /// by the calling function. A nonzero policy must have code and must not be this spoke.
+    /// by the calling function. A nonzero policy must have code, must not be this spoke, and when
+    /// distinct from `target` must not itself have an access policy or belong to a different
+    /// policy owner.
     /// @param target Address whose call access is governed by the policy.
     /// @param policy Policy to install, or zero to admit every caller.
     function _setAccessPolicy(address target, address policy) internal {
         if (policy != address(0) && policy.code.length == 0) revert PolicyHasNoCode();
         if (policy == address(this)) revert InvalidSelfPolicy();
+        if (policy != address(0) && policy != target) {
+            address policyOwner = policyOwners[policy];
+            if (policyOwner != address(0)) {
+                if (accessPolicies[policy] != address(0)) revert PolicyHasAccessPolicy();
+                if (msg.sender != policyOwner) revert UnauthorizedPolicy();
+            }
+        }
         accessPolicies[target] = policy;
         emit AccessPolicySet(target, policy);
     }

@@ -161,6 +161,58 @@ contract DomainAccessControlTest is DomainTestBase {
         address selfGoverned = spoke.deployContract(initCode, policyOwner);
         _policy(selfGoverned, selfGoverned);
         assertFalse(spoke.canCall(alice, selfGoverned, hex""));
+        // Re-naming itself remains valid even though it now has an access policy.
+        _policy(selfGoverned, selfGoverned);
+        assertEq(spoke.accessPolicies(selfGoverned), selfGoverned);
+    }
+
+    function test_policyCannotBeAnotherProtectedContract() public {
+        _policy(token, denyAll);
+        vm.prank(deployer);
+        address bobContract = spoke.deployContract(type(TestERC20).creationCode, bob);
+        vm.prank(deployer);
+        address sameOwnerContract = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
+
+        vm.prank(bob);
+        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
+        spoke.setAccessPolicy(bobContract, token);
+        assertEq(spoke.accessPolicies(bobContract), address(0));
+
+        // Even the same policy owner cannot name a protected contract as another contract's policy.
+        vm.prank(policyOwner);
+        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
+        spoke.setAccessPolicy(sameOwnerContract, token);
+        assertEq(spoke.accessPolicies(sameOwnerContract), address(0));
+
+        // A self-governed contract also cannot be named as another contract's policy.
+        bytes memory initCode = abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(true));
+        vm.prank(deployer);
+        address selfGoverned = spoke.deployContract(initCode, policyOwner);
+        _policy(selfGoverned, selfGoverned);
+
+        vm.prank(bob);
+        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
+        spoke.setAccessPolicy(bobContract, selfGoverned);
+        assertEq(spoke.accessPolicies(bobContract), address(0));
+    }
+
+    function test_policyCannotBeAnotherOwnersRegisteredContractBeforePolicyIsSet() public {
+        // `token` is registered to `policyOwner` with no access policy set yet.
+        assertEq(spoke.policyOwners(token), policyOwner);
+        assertEq(spoke.accessPolicies(token), address(0));
+
+        vm.prank(deployer);
+        address bobContract = spoke.deployContract(type(TestERC20).creationCode, bob);
+        vm.prank(bob);
+        vm.expectRevert(DomainSpoke.UnauthorizedPolicy.selector);
+        spoke.setAccessPolicy(bobContract, token);
+        assertEq(spoke.accessPolicies(bobContract), address(0));
+
+        // Its own policy owner may still name an unprotected contract it owns as a policy.
+        vm.prank(deployer);
+        address sameOwnerContract = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
+        _policy(sameOwnerContract, token);
+        assertEq(spoke.accessPolicies(sameOwnerContract), token);
     }
 
     // ----- verdicts -----
