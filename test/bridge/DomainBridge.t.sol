@@ -39,7 +39,7 @@ contract DomainBridgeTest is DomainTestBase {
         messageHash =
             MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), from, address(bridge), data, nonce));
         vm.prank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), from, address(bridge), data, nonce);
+        spoke.relayL1Message(MessageLib.Message(uint64(block.chainid), from, address(bridge), data, nonce));
     }
 
     // ---------------------------------------------------------------------
