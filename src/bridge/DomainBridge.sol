@@ -49,7 +49,9 @@ contract DomainBridge is IDomainMessageReceiver {
         if (address(spoke).code.length == 0) revert SpokeHasNoCode();
         if (tokenPolicyOwner == address(0)) revert ZeroPolicyOwner();
         if (initialTokenPolicy.code.length == 0) revert PolicyHasNoCode();
-        if (initialTokenPolicy == address(spoke)) revert InvalidTokenPolicy();
+        if (initialTokenPolicy == address(spoke) || spoke.policyOwners(initialTokenPolicy) != address(0)) {
+            revert InvalidTokenPolicy();
+        }
         SPOKE = spoke;
         _L1_CHAIN_ID = spoke.L1_CHAIN_ID();
         L1_BRIDGE = l1Bridge;

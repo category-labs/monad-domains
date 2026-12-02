@@ -107,6 +107,10 @@ contract DomainBridgeTest is DomainTestBase {
     }
 
     function test_constructor_rejectsInvalidPolicyConfiguration() public {
+        address registeredPolicy = spoke.deployContract(
+            abi.encodePacked(type(DomainAccessRules).creationCode, abi.encode(spoke)), policyOwner
+        );
+
         vm.expectRevert(DomainBridge.ZeroPolicyOwner.selector);
         new DomainBridge(spoke, L1_BRIDGE, address(0), initialPolicy);
         vm.expectRevert(DomainBridge.PolicyHasNoCode.selector);
@@ -115,6 +119,12 @@ contract DomainBridgeTest is DomainTestBase {
         new DomainBridge(spoke, L1_BRIDGE, policyOwner, bob);
         vm.expectRevert(DomainBridge.InvalidTokenPolicy.selector);
         new DomainBridge(spoke, L1_BRIDGE, policyOwner, address(spoke));
+        vm.expectRevert(DomainBridge.InvalidTokenPolicy.selector);
+        new DomainBridge(spoke, L1_BRIDGE, policyOwner, registeredPolicy);
+        vm.prank(policyOwner);
+        spoke.setAccessPolicy(registeredPolicy, initialPolicy);
+        vm.expectRevert(DomainBridge.InvalidTokenPolicy.selector);
+        new DomainBridge(spoke, L1_BRIDGE, policyOwner, registeredPolicy);
         vm.expectRevert(DomainBridge.SpokeHasNoCode.selector);
         new DomainBridge(DomainSpoke(address(0)), L1_BRIDGE, policyOwner, initialPolicy);
     }

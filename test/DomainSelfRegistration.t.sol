@@ -85,6 +85,8 @@ contract DomainSelfRegistrationTest is Test {
     }
 
     function test_invalidPolicyRollsBackRegistrationAndAllowsRetry() public {
+        address protectedTarget = address(new SelfRegisteringContract(spoke, owner, policy));
+        address registeredOpenTarget = spoke.deployContract(type(TestERC20).creationCode, owner);
         vm.startPrank(stranger);
         vm.expectRevert(DomainSpoke.PolicyHasNoCode.selector);
         spoke.selfRegisterPolicy(owner, owner);
@@ -93,6 +95,15 @@ contract DomainSelfRegistrationTest is Test {
         vm.expectRevert(DomainSpoke.InvalidSelfPolicy.selector);
         spoke.selfRegisterPolicy(owner, address(spoke));
         assertEq(spoke.policyOwners(stranger), address(0));
+        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
+        spoke.selfRegisterPolicy(owner, protectedTarget);
+        assertEq(spoke.policyOwners(stranger), address(0));
+        assertEq(spoke.accessPolicies(stranger), address(0));
+        // Even naming the victim's own policy owner cannot self-register a registered contract.
+        vm.expectRevert(DomainSpoke.UnauthorizedPolicy.selector);
+        spoke.selfRegisterPolicy(owner, registeredOpenTarget);
+        assertEq(spoke.policyOwners(stranger), address(0));
+        assertEq(spoke.accessPolicies(stranger), address(0));
         spoke.selfRegisterPolicy(owner, policy);
         vm.stopPrank();
         assertEq(spoke.policyOwners(stranger), owner);

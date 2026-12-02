@@ -40,8 +40,9 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     function policyOwners(address target) external view returns (address);
 
     /// @notice Policy-owner-only. Name the contract that decides calls into `target`, or the
-    /// zero address to admit every caller. A nonzero policy must have code. Verify a policy
-    /// before naming it: it decides the target's access.
+    /// zero address to admit every caller. A nonzero policy must have code, must not be the
+    /// spoke, and when `policy != target` must not itself have an access policy or belong to a
+    /// different policy owner. Verify a policy before naming it: it decides the target's access.
     function setAccessPolicy(address target, address policy) external;
 
     /// @notice Policy deciding calls into each contract; zero admits every caller.
