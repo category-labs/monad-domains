@@ -400,6 +400,8 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
 
     /// @notice The message's source and destination chains are the same.
     error SameDomain();
+    /// @notice The delivered message is for another domain.
+    error WrongDestination();
     /// @notice The delivery nonce is below `nextNonce`, the minimum the spoke accepts.
     error OutOfOrderNonce(uint256 nextNonce);
     /// @notice The message is not marked as failed, so it cannot be retried.
@@ -451,14 +453,15 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     /// protocol's system transactions, which the client derives with the gas limit the recorded
     /// fee bought: from `L1MessageRecorded` events as recorded, and from
     /// `EncryptedMessageRecorded` events by opening the ciphertext into `(from, to, data)`.
-    /// Nonces must arrive strictly increasing; a gap is a message the client never delivers (a
-    /// ciphertext it cannot open or an unpaid delivery), consumed for good by the delivery that
-    /// jumps it. The client must take sourceChainId and from from the hub event or the opened
-    /// plaintext, never from a caller. The
+    /// `message` is the delivery envelope `retryL1Message` takes too, with this domain as its
+    /// destination and the nonce the hub assigned. Nonces must arrive strictly increasing; a gap
+    /// is a message the client never delivers (a ciphertext it cannot open or an unpaid
+    /// delivery), consumed for good by the delivery that jumps it. The client must take
+    /// sourceChainId and from from the hub event or the opened plaintext, never from a caller. The
     /// spoke calls to.onDomainMessage(sourceChainId, from, data) with all gas but
     /// `DELIVERY_GAS_RESERVE`, copying no return data; a failing target, or one without code, is
     /// marked failed instead of reverting.
-    function relayL1Message(uint64 sourceChainId, address from, address to, bytes calldata data, uint256 nonce) external;
+    function relayL1Message(MessageLib.Message calldata message) external;
 
     /// @notice Permissionlessly re-executes a failed delivery with the caller's gas. A failed retry
     /// reverts with `WrappedError` (carrying `RetryFailed` as `details`), or with `RetryFailed`

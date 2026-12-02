@@ -148,9 +148,7 @@ contract NativeRoutingTest is DomainTestBase {
     function _deliver(MessageLib.Message memory envelope) internal {
         vm.chainId(B);
         vm.prank(spokeB.SYSTEM_RELAYER());
-        spokeB.relayL1Message{gas: DELIVERY_GAS}(
-            envelope.sourceChainId, envelope.from, envelope.to, envelope.data, envelope.nonce
-        );
+        spokeB.relayL1Message{gas: DELIVERY_GAS}(envelope);
         vm.chainId(L1);
     }
 
@@ -474,14 +472,23 @@ contract NativeRoutingTest is DomainTestBase {
         assertEq(skipped.nonce, 1, "forwarded deliveries draw from B's shared queue");
         assertEq(envelope.nonce, 2);
         vm.prank(spokeB.SYSTEM_RELAYER());
-        spokeB.relayL1Message(uint64(L1), address(this), address(123), hex"", 0);
+        spokeB.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(L1),
+                destinationChainId: B,
+                from: address(this),
+                to: address(123),
+                data: hex"",
+                nonce: 0
+            })
+        );
         // Nonce 1 stands for a ciphertext B's client could not open; the next delivery consumes it.
         _deliver(envelope);
         assertEq(spokeB.nextL1Nonce(), 3);
         assertEq(receiver.payload(), hex"02");
         vm.prank(spokeB.SYSTEM_RELAYER());
         vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 3));
-        spokeB.relayL1Message(skipped.sourceChainId, skipped.from, skipped.to, skipped.data, skipped.nonce);
+        spokeB.relayL1Message(skipped);
     }
 
     function test_sameSenderAndNonceOnDifferentSourcesRemainDistinct() public {
@@ -560,7 +567,11 @@ contract NativeRoutingTest is DomainTestBase {
         vm.expectRevert("Receiver: not spoke");
         receiver.onDomainMessage(A, alice, hex"");
         vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, address(this)));
-        spokeB.relayL1Message(A, alice, address(receiver), hex"", 0);
+        spokeB.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: A, destinationChainId: B, from: alice, to: address(receiver), data: hex"", nonce: 0
+            })
+        );
         // Even the same sender address on L1 cannot claim source domain A.
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(B, address(receiver), hex"");
@@ -608,7 +619,27 @@ contract NativeRoutingTest is DomainTestBase {
     function test_destinationRejectsLocalSource() public {
         vm.prank(spokeB.SYSTEM_RELAYER());
         vm.expectRevert(IDomainSpoke.SameDomain.selector);
-        spokeB.relayL1Message(B, alice, address(receiver), hex"", 0);
+        spokeB.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: B, destinationChainId: B, from: alice, to: address(receiver), data: hex"", nonce: 0
+            })
+        );
+        assertEq(spokeB.nextL1Nonce(), 0);
+    }
+
+    function test_destinationRejectsDeliveryForAnotherDomain() public {
+        vm.prank(spokeB.SYSTEM_RELAYER());
+        vm.expectRevert(IDomainSpoke.WrongDestination.selector);
+        spokeB.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(L1),
+                destinationChainId: A,
+                from: alice,
+                to: address(receiver),
+                data: hex"",
+                nonce: 0
+            })
+        );
         assertEq(spokeB.nextL1Nonce(), 0);
     }
 
