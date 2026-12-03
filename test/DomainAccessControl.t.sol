@@ -192,7 +192,7 @@ contract DomainAccessControlTest is DomainTestBase {
         bytes memory data = _balance(bob);
         address expecting = address(new CalldataPolicy(abi.encodeCall(spoke.canCall, (alice, token, data))));
         _policy(token, expecting);
-        assertTrue(spoke.canCall({caller: alice, context: token, data: data}));
+        assertTrue(IDomainAccessControl(spoke).canCall({caller: alice, context: token, data: data}));
         assertFalse(spoke.canCall(bob, token, data));
         assertFalse(spoke.canCall(alice, token, _balance(alice)));
         assertFalse(spoke.canCall(alice, token, abi.encodePacked(data, uint8(0))));

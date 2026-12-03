@@ -137,7 +137,7 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Ask the policy named for `context`; no policy means allow.
     /// @dev The policy receives the original calldata, including any trailing bytes.
     /// Only a successful call returning exactly one ABI-encoded `true` allows access.
-    function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
+    function canCall(address, address context, bytes calldata) external view returns (bool) {
         address policy = accessPolicies[context];
         if (policy == address(0)) return true;
         // The spoke and policy both implement IDomainAccessPolicy.canCall, so forwarding msg.data
