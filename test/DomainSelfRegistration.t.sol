@@ -16,6 +16,16 @@ contract SelfRegisteringContract {
     }
 }
 
+contract DeferredSelfRegisteringContract {
+    function canCall(address, address, bytes calldata) external pure returns (bool) {
+        return true;
+    }
+
+    function register(IDomainAccessControl spoke, address owner, address policy) external {
+        spoke.selfRegisterPolicy(owner, policy);
+    }
+}
+
 contract DomainSelfRegistrationTest is Test {
     DomainSpoke internal spoke;
     address internal policy;
@@ -24,7 +34,7 @@ contract DomainSelfRegistrationTest is Test {
 
     function setUp() public {
         spoke = new DomainSpoke(7777, block.chainid, address(0x1234));
-        policy = address(new ConstantPolicy(false));
+        policy = address(new ConstantPolicy(spoke, false));
     }
 
     function _initCode(address policyOwner) internal view returns (bytes memory) {
@@ -87,6 +97,7 @@ contract DomainSelfRegistrationTest is Test {
     function test_invalidPolicyRollsBackRegistrationAndAllowsRetry() public {
         address protectedTarget = address(new SelfRegisteringContract(spoke, owner, policy));
         address registeredOpenTarget = spoke.deployContract(type(TestERC20).creationCode, owner);
+        address plainUnregistered = address(new ConstantPolicy(IDomainAccessControl(address(0)), false));
         vm.startPrank(stranger);
         vm.expectRevert(DomainSpoke.PolicyHasNoCode.selector);
         spoke.selfRegisterPolicy(owner, owner);
@@ -95,13 +106,16 @@ contract DomainSelfRegistrationTest is Test {
         vm.expectRevert(DomainSpoke.InvalidSelfPolicy.selector);
         spoke.selfRegisterPolicy(owner, address(spoke));
         assertEq(spoke.policyOwners(stranger), address(0));
-        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
         spoke.selfRegisterPolicy(owner, protectedTarget);
         assertEq(spoke.policyOwners(stranger), address(0));
         assertEq(spoke.accessPolicies(stranger), address(0));
-        // Even naming the victim's own policy owner cannot self-register a registered contract.
-        vm.expectRevert(DomainSpoke.UnauthorizedPolicy.selector);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
         spoke.selfRegisterPolicy(owner, registeredOpenTarget);
+        assertEq(spoke.policyOwners(stranger), address(0));
+        assertEq(spoke.accessPolicies(stranger), address(0));
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
+        spoke.selfRegisterPolicy(owner, plainUnregistered);
         assertEq(spoke.policyOwners(stranger), address(0));
         assertEq(spoke.accessPolicies(stranger), address(0));
         spoke.selfRegisterPolicy(owner, policy);
@@ -133,5 +147,23 @@ contract DomainSelfRegistrationTest is Test {
         assertEq(spoke.policyOwners(predicted), address(0));
         assertEq(spoke.accessPolicies(predicted), address(0));
         assertEq(vm.getNonce(address(spoke)), nonce);
+    }
+
+    function test_delayedSelfRegistrationCannotBePreboundOrGriefed() public {
+        DeferredSelfRegisteringContract victim = new DeferredSelfRegisteringContract();
+        address strangerTarget = spoke.deployContract(type(TestERC20).creationCode, stranger);
+
+        // Because `victim` never called `registerPolicy`, an outsider cannot pre-bind it before
+        // `victim` initializes (neither leaking private state nor griefing `victim`'s registration).
+        vm.prank(stranger);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
+        spoke.setAccessPolicy(strangerTarget, address(victim));
+        assertEq(spoke.accessPolicies(strangerTarget), address(0));
+
+        // Delayed registration succeeds cleanly and installs `owner` and `policy`.
+        victim.register(spoke, owner, policy);
+        assertEq(spoke.policyOwners(address(victim)), owner);
+        assertEq(spoke.accessPolicies(address(victim)), policy);
+        assertFalse(spoke.canCall(stranger, address(victim), hex""));
     }
 }

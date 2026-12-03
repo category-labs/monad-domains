@@ -5,10 +5,26 @@ import {BridgedERC20} from "../../src/bridge/BridgedERC20.sol";
 import {DomainBridge} from "../../src/bridge/DomainBridge.sol";
 import {MessageLib} from "../../src/libraries/MessageLib.sol";
 import {DomainSpoke} from "../../src/DomainSpoke.sol";
+import {IDomainAccessControl, IDomainAccessPolicy} from "../../src/interfaces/IDomainAccessControl.sol";
 import {DomainTestBase} from "../helpers/DomainTestBase.sol";
 import {DomainAccessRules} from "../../src/access/DomainAccessRules.sol";
+import {TestERC20} from "../mocks/TestERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
+
+contract CustomBridgePolicy is IDomainAccessPolicy {
+    constructor(IDomainAccessControl spoke) {
+        spoke.registerPolicy();
+    }
+
+    function canCall(address, address, bytes calldata) external pure returns (bool) {
+        return true;
+    }
+
+    function trySelfRegister(IDomainAccessControl spoke, address owner, address policy) external {
+        spoke.selfRegisterPolicy(owner, policy);
+    }
+}
 
 /// forge-config: default.isolate = false
 contract DomainBridgeTest is DomainTestBase {
@@ -107,9 +123,8 @@ contract DomainBridgeTest is DomainTestBase {
     }
 
     function test_constructor_rejectsInvalidPolicyConfiguration() public {
-        address registeredPolicy = spoke.deployContract(
-            abi.encodePacked(type(DomainAccessRules).creationCode, abi.encode(spoke)), policyOwner
-        );
+        address plainUnregistered = address(new TestERC20());
+        address ownedTarget = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
 
         vm.expectRevert(DomainBridge.ZeroPolicyOwner.selector);
         new DomainBridge(spoke, L1_BRIDGE, address(0), initialPolicy);
@@ -120,13 +135,39 @@ contract DomainBridgeTest is DomainTestBase {
         vm.expectRevert(DomainBridge.InvalidTokenPolicy.selector);
         new DomainBridge(spoke, L1_BRIDGE, policyOwner, address(spoke));
         vm.expectRevert(DomainBridge.InvalidTokenPolicy.selector);
-        new DomainBridge(spoke, L1_BRIDGE, policyOwner, registeredPolicy);
-        vm.prank(policyOwner);
-        spoke.setAccessPolicy(registeredPolicy, initialPolicy);
+        new DomainBridge(spoke, L1_BRIDGE, policyOwner, plainUnregistered);
         vm.expectRevert(DomainBridge.InvalidTokenPolicy.selector);
-        new DomainBridge(spoke, L1_BRIDGE, policyOwner, registeredPolicy);
+        new DomainBridge(spoke, L1_BRIDGE, policyOwner, ownedTarget);
+        vm.prank(policyOwner);
+        spoke.setAccessPolicy(ownedTarget, initialPolicy);
+        vm.expectRevert(DomainBridge.InvalidTokenPolicy.selector);
+        new DomainBridge(spoke, L1_BRIDGE, policyOwner, ownedTarget);
         vm.expectRevert(DomainBridge.SpokeHasNoCode.selector);
         new DomainBridge(DomainSpoke(address(0)), L1_BRIDGE, policyOwner, initialPolicy);
+    }
+
+    function test_initialPolicyCannotSelfRegisterBeforeOrAfterFirstDeposit() public {
+        CustomBridgePolicy customPolicy = new CustomBridgePolicy(spoke);
+        bridge = new DomainBridge(spoke, L1_BRIDGE, policyOwner, address(customPolicy));
+
+        // Even before any bridged token is deployed, `customPolicy` cannot self-register.
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        customPolicy.trySelfRegister(spoke, policyOwner, address(0));
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        customPolicy.trySelfRegister(spoke, bob, initialPolicy);
+
+        bytes32 firstHash = _deliverDeposit(L1_BRIDGE, bob, L1_TOKEN, 100 ether);
+        assertFalse(spoke.failedL1Messages(firstHash));
+        assertEq(spoke.accessPolicies(address(bridge.bridgedTokens(L1_TOKEN))), address(customPolicy));
+
+        // Still blocked after deposits, and subsequent asset deployments continue to succeed.
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        customPolicy.trySelfRegister(spoke, policyOwner, address(0));
+
+        address secondAsset = makeAddr("secondAsset");
+        bytes32 secondHash = _deliverDeposit(L1_BRIDGE, bob, secondAsset, 25 ether);
+        assertFalse(spoke.failedL1Messages(secondHash));
+        assertEq(spoke.accessPolicies(address(bridge.bridgedTokens(secondAsset))), address(customPolicy));
     }
 
     function test_deposit_registersDifferentAssetsWithConfiguredOwnerAndPolicy() public {

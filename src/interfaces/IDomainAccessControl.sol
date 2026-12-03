@@ -20,6 +20,7 @@ interface IDomainAccessPolicy {
 interface IDomainAccessControl is IDomainAccessPolicy {
     event ContractDeployed(address indexed target, address indexed deployer, address indexed policyOwner);
     event ContractRegistered(address indexed target, address indexed policyOwner);
+    event PolicyRegistered(address indexed policy);
     /// @notice A zero `policy` opens the contract to every caller.
     event AccessPolicySet(address indexed target, address indexed policy);
     event LogReaderSet(address indexed target, address indexed reader, bool allowed);
@@ -30,19 +31,29 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     function deployContract(bytes calldata initCode, address policyOwner) external returns (address deployed);
 
     /// @notice Register the caller once, assigning its policy owner and initial policy together.
-    /// @dev May be called during construction. Only the caller's address is registered.
+    /// @dev May be called during construction. Only the caller's address is registered, and the
+    /// caller must not have opted in as a shared policy via `registerPolicy`.
     /// If used inside `deployContract`, both paths must name the same policy owner.
     /// @param policyOwner Nonzero account authorized to configure the caller's access policy and log readers.
     /// @param initialPolicy Policy to install immediately, or zero to admit every caller.
     function selfRegisterPolicy(address policyOwner, address initialPolicy) external;
+
+    /// @notice Irrevocably opt the caller in to serve as an access policy for other contracts.
+    /// @dev May be called during construction. Reverts if the caller is already registered as a
+    /// policy or has a policy owner; once registered, the caller can never be assigned a policy
+    /// owner or an access policy of its own.
+    function registerPolicy() external;
+
+    /// @notice Whether `policy` has opted in via `registerPolicy` to govern other contracts.
+    function registeredPolicies(address policy) external view returns (bool);
 
     /// @notice Who may name each deployed contract's access policy.
     function policyOwners(address target) external view returns (address);
 
     /// @notice Policy-owner-only. Name the contract that decides calls into `target`, or the
     /// zero address to admit every caller. A nonzero policy must have code, must not be the
-    /// spoke, and when `policy != target` must not itself have an access policy or belong to a
-    /// different policy owner. Verify a policy before naming it: it decides the target's access.
+    /// spoke, and when `policy != target` must have opted in via `registerPolicy`. Verify a
+    /// policy before naming it: it decides the target's access.
     function setAccessPolicy(address target, address policy) external;
 
     /// @notice Policy deciding calls into each contract; zero admits every caller.

@@ -35,8 +35,8 @@ contract DomainAccessControlTest is DomainTestBase {
         spoke = new DomainSpoke(7777, block.chainid, address(0x1234));
         vm.prank(deployer);
         token = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
-        allowAll = address(new ConstantPolicy(true));
-        denyAll = address(new ConstantPolicy(false));
+        allowAll = address(new ConstantPolicy(spoke, true));
+        denyAll = address(new ConstantPolicy(spoke, false));
     }
 
     function _policy(address target, address policy) internal {
@@ -156,63 +156,112 @@ contract DomainAccessControlTest is DomainTestBase {
     }
 
     function test_aContractMayBeItsOwnPolicy() public {
-        bytes memory initCode = abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(false));
+        bytes memory initCode =
+            abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(IDomainAccessControl(address(0)), false));
         vm.prank(deployer);
         address selfGoverned = spoke.deployContract(initCode, policyOwner);
         _policy(selfGoverned, selfGoverned);
         assertFalse(spoke.canCall(alice, selfGoverned, hex""));
-        // Re-naming itself remains valid even though it now has an access policy.
+        // Re-naming itself remains valid even though it never called `registerPolicy`.
         _policy(selfGoverned, selfGoverned);
         assertEq(spoke.accessPolicies(selfGoverned), selfGoverned);
     }
 
-    function test_policyCannotBeAnotherProtectedContract() public {
-        _policy(token, denyAll);
+    function test_registerPolicyOptsInOnceAndEmitsEvent() public {
+        address candidate = address(new TestERC20());
+        assertFalse(spoke.registeredPolicies(candidate));
+
+        vm.expectEmit(true, false, false, true, address(spoke));
+        emit IDomainAccessControl.PolicyRegistered(candidate);
+        vm.prank(candidate);
+        spoke.registerPolicy();
+        assertTrue(spoke.registeredPolicies(candidate));
+
+        // Repeat registration and spoke self-registration are rejected.
+        vm.prank(candidate);
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        spoke.registerPolicy();
+
+        vm.prank(address(spoke));
+        vm.expectRevert(DomainSpoke.InvalidSelfPolicy.selector);
+        spoke.registerPolicy();
+    }
+
+    function test_externalPolicyMustHaveOptedInViaRegisterPolicy() public {
+        address plainUnregistered = address(new ConstantPolicy(IDomainAccessControl(address(0)), true));
         vm.prank(deployer);
         address bobContract = spoke.deployContract(type(TestERC20).creationCode, bob);
         vm.prank(deployer);
         address sameOwnerContract = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
 
-        vm.prank(bob);
-        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
-        spoke.setAccessPolicy(bobContract, token);
-        assertEq(spoke.accessPolicies(bobContract), address(0));
-
-        // Even the same policy owner cannot name a protected contract as another contract's policy.
+        // Plain CREATE contract that did not opt in via `registerPolicy` cannot govern another target.
         vm.prank(policyOwner);
-        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
-        spoke.setAccessPolicy(sameOwnerContract, token);
-        assertEq(spoke.accessPolicies(sameOwnerContract), address(0));
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
+        spoke.setAccessPolicy(token, plainUnregistered);
 
-        // A self-governed contract also cannot be named as another contract's policy.
-        bytes memory initCode = abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(true));
+        // Open registered contract cannot govern another target (for another owner or the same owner).
+        vm.prank(bob);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
+        spoke.setAccessPolicy(bobContract, token);
+
+        vm.prank(policyOwner);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
+        spoke.setAccessPolicy(sameOwnerContract, token);
+
+        // Protected contract cannot govern another target (for another owner or the same owner).
+        _policy(token, denyAll);
+        vm.prank(bob);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
+        spoke.setAccessPolicy(bobContract, token);
+
+        vm.prank(policyOwner);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
+        spoke.setAccessPolicy(sameOwnerContract, token);
+
+        // Self-governed contract also cannot govern another target.
+        bytes memory initCode =
+            abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(IDomainAccessControl(address(0)), true));
         vm.prank(deployer);
         address selfGoverned = spoke.deployContract(initCode, policyOwner);
         _policy(selfGoverned, selfGoverned);
 
         vm.prank(bob);
-        vm.expectRevert(DomainSpoke.PolicyHasAccessPolicy.selector);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
         spoke.setAccessPolicy(bobContract, selfGoverned);
-        assertEq(spoke.accessPolicies(bobContract), address(0));
     }
 
-    function test_policyCannotBeAnotherOwnersRegisteredContractBeforePolicyIsSet() public {
-        // `token` is registered to `policyOwner` with no access policy set yet.
-        assertEq(spoke.policyOwners(token), policyOwner);
-        assertEq(spoke.accessPolicies(token), address(0));
+    function test_registeredPolicyAndOwnedTargetRolesAreMutuallyExclusive() public {
+        // 1. Owned contract (`deployContract`) cannot opt in via `registerPolicy`.
+        vm.prank(token);
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        spoke.registerPolicy();
+        assertFalse(spoke.registeredPolicies(token));
 
-        vm.prank(deployer);
-        address bobContract = spoke.deployContract(type(TestERC20).creationCode, bob);
-        vm.prank(bob);
-        vm.expectRevert(DomainSpoke.UnauthorizedPolicy.selector);
-        spoke.setAccessPolicy(bobContract, token);
-        assertEq(spoke.accessPolicies(bobContract), address(0));
+        // 2. Registered policy (`registerPolicy`) cannot `selfRegisterPolicy` or take its own policy.
+        vm.prank(allowAll);
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        spoke.selfRegisterPolicy(policyOwner, address(0));
+        vm.prank(allowAll);
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        spoke.selfRegisterPolicy(policyOwner, denyAll);
+        assertEq(spoke.policyOwners(allowAll), address(0));
+        assertEq(spoke.accessPolicies(allowAll), address(0));
 
-        // Its own policy owner may still name an unprotected contract it owns as a policy.
+        vm.prank(policyOwner);
+        vm.expectRevert(DomainSpoke.NotPolicyOwner.selector);
+        spoke.setAccessPolicy(allowAll, denyAll);
+
+        // 3. `deployContract` rejects initCode whose constructor calls `registerPolicy` and rolls back.
+        uint64 nonce = vm.getNonce(address(spoke));
+        address predicted = vm.computeCreateAddress(address(spoke), nonce);
+        bytes memory policyInitCode = abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(spoke, true));
         vm.prank(deployer);
-        address sameOwnerContract = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
-        _policy(sameOwnerContract, token);
-        assertEq(spoke.accessPolicies(sameOwnerContract), token);
+        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        spoke.deployContract(policyInitCode, policyOwner);
+        assertEq(predicted.code.length, 0);
+        assertFalse(spoke.registeredPolicies(predicted));
+        assertEq(spoke.policyOwners(predicted), address(0));
+        assertEq(vm.getNonce(address(spoke)), nonce);
     }
 
     // ----- verdicts -----
@@ -236,7 +285,7 @@ contract DomainAccessControlTest is DomainTestBase {
 
     function test_policyReceivesCallerContextAndCalldata() public {
         bytes memory data = _balance(bob);
-        address expecting = address(new ExpectingPolicy(alice, token, data));
+        address expecting = address(new ExpectingPolicy(spoke, alice, token, data));
         _policy(token, expecting);
         assertTrue(spoke.canCall(alice, token, data));
         assertFalse(spoke.canCall(bob, token, data));
@@ -277,7 +326,7 @@ contract DomainAccessControlTest is DomainTestBase {
 
     function test_brokenPoliciesDenyWithoutReverting() public {
         for (uint8 i = 0; i <= uint8(type(BrokenPolicy.Fault).max); i++) {
-            BrokenPolicy broken = new BrokenPolicy(BrokenPolicy.Fault(i));
+            BrokenPolicy broken = new BrokenPolicy(spoke, BrokenPolicy.Fault(i));
             _policy(token, address(broken));
             // Bounded like the client's stipend, so the gas-burning variant ends.
             assertFalse(spoke.canCall{gas: 50_000}(alice, token, _balance(alice)));
@@ -341,13 +390,16 @@ contract DomainAccessControlTest is DomainTestBase {
         spoke.setLogReader(independent, alice, true);
     }
 
-    /// @dev The domain RPC reads these two slots directly from state to authorize log reads.
+    /// @dev The domain RPC reads slots 2 and 6 directly from state to authorize log reads;
+    /// `registeredPolicies` sits at slot 8 after `encryptionPubKeys` (slot 7).
     function test_logAccessStorageSlots() public {
         vm.prank(policyOwner);
         spoke.setLogReader(token, alice, true);
         bytes32 ownerSlot = keccak256(abi.encode(token, uint256(2)));
         bytes32 readerSlot = keccak256(abi.encode(alice, keccak256(abi.encode(token, uint256(6)))));
+        bytes32 registeredPolicySlot = keccak256(abi.encode(allowAll, uint256(8)));
         assertEq(vm.load(address(spoke), ownerSlot), bytes32(uint256(uint160(policyOwner))));
         assertEq(vm.load(address(spoke), readerSlot), bytes32(uint256(1)));
+        assertEq(vm.load(address(spoke), registeredPolicySlot), bytes32(uint256(1)));
     }
 }

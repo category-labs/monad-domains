@@ -19,8 +19,7 @@ contract DomainSpoke is IDomainSpoke {
     error DeploymentFailed();
     error PolicyHasNoCode();
     error InvalidSelfPolicy();
-    error PolicyHasAccessPolicy();
-    error UnauthorizedPolicy();
+    error UnregisteredPolicy();
     error InvalidSource();
     error OutOfOrderNonce();
     error NotFailedMessage();
@@ -70,6 +69,9 @@ contract DomainSpoke is IDomainSpoke {
     mapping(address target => mapping(address reader => bool allowed)) public logReaders;
     /// @notice Encryption public key of each other domain, as the hub last sent it.
     mapping(uint64 domainChainId => bytes32 encryptionPubKey) public encryptionPubKeys;
+    /// @notice Contracts that opted in via `registerPolicy` to serve as access policies for other
+    /// contracts. Kept after slot 7 so the RPC and precompile storage slots stay fixed.
+    mapping(address policy => bool registered) public registeredPolicies;
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = policyOwners[target];
@@ -102,6 +104,7 @@ contract DomainSpoke is IDomainSpoke {
             deployed := create(0, add(code, 32), mload(code))
         }
         if (deployed == address(0) || deployed.code.length == 0) revert DeploymentFailed();
+        if (registeredPolicies[deployed]) revert AlreadyRegistered();
         address registeredOwner = policyOwners[deployed];
         if (registeredOwner != address(0) && registeredOwner != policyOwner) revert PolicyOwnerMismatch();
         if (registeredOwner == address(0)) policyOwners[deployed] = policyOwner;
@@ -110,10 +113,17 @@ contract DomainSpoke is IDomainSpoke {
 
     function selfRegisterPolicy(address policyOwner, address initialPolicy) external {
         if (policyOwner == address(0)) revert ZeroPolicyOwner();
-        if (policyOwners[msg.sender] != address(0)) revert AlreadyRegistered();
+        if (policyOwners[msg.sender] != address(0) || registeredPolicies[msg.sender]) revert AlreadyRegistered();
         policyOwners[msg.sender] = policyOwner;
         emit ContractRegistered(msg.sender, policyOwner);
         _setAccessPolicy(msg.sender, initialPolicy);
+    }
+
+    function registerPolicy() external {
+        if (msg.sender == address(this)) revert InvalidSelfPolicy();
+        if (policyOwners[msg.sender] != address(0) || registeredPolicies[msg.sender]) revert AlreadyRegistered();
+        registeredPolicies[msg.sender] = true;
+        emit PolicyRegistered(msg.sender);
     }
 
     function setAccessPolicy(address target, address policy) external onlyPolicyOwner(target) {
@@ -122,19 +132,14 @@ contract DomainSpoke is IDomainSpoke {
 
     /// @dev Validate and store the policy, then emit `AccessPolicySet`. Authorization is enforced
     /// by the calling function. A nonzero policy must have code, must not be this spoke, and when
-    /// distinct from `target` must not itself have an access policy or belong to a different
-    /// policy owner.
+    /// distinct from `target` must have opted in via `registerPolicy`.
     /// @param target Address whose call access is governed by the policy.
     /// @param policy Policy to install, or zero to admit every caller.
     function _setAccessPolicy(address target, address policy) internal {
         if (policy != address(0) && policy.code.length == 0) revert PolicyHasNoCode();
         if (policy == address(this)) revert InvalidSelfPolicy();
-        if (policy != address(0) && policy != target) {
-            address policyOwner = policyOwners[policy];
-            if (policyOwner != address(0)) {
-                if (accessPolicies[policy] != address(0)) revert PolicyHasAccessPolicy();
-                if (msg.sender != policyOwner) revert UnauthorizedPolicy();
-            }
+        if (policy != address(0) && policy != target && !registeredPolicies[policy]) {
+            revert UnregisteredPolicy();
         }
         accessPolicies[target] = policy;
         emit AccessPolicySet(target, policy);

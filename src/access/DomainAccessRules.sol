@@ -47,6 +47,7 @@ contract DomainAccessRules is IDomainAccessPolicy {
     constructor(IDomainAccessControl spoke) {
         if (address(spoke) == address(0)) revert ZeroSpoke();
         SPOKE = spoke;
+        spoke.registerPolicy();
     }
 
     function setAccessControl(address target, bytes4 selector, AccessMode mode, uint16 subjectArguments)

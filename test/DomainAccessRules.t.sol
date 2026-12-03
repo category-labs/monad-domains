@@ -63,6 +63,7 @@ contract DomainAccessRulesTest is DomainTestBase {
 
     function test_constructorRecordsTheSpokeAndRejectsZero() public {
         assertEq(address(rules.SPOKE()), address(spoke));
+        assertTrue(spoke.registeredPolicies(address(rules)));
         vm.expectRevert(DomainAccessRules.ZeroSpoke.selector);
         new DomainAccessRules(IDomainAccessControl(address(0)));
     }
@@ -81,13 +82,15 @@ contract DomainAccessRulesTest is DomainTestBase {
     function test_rulesBuiltForAnotherSpokeIgnoreThisSpokesOwners() public {
         DomainSpoke otherSpoke = new DomainSpoke(7778, block.chainid, address(0x1234));
         DomainAccessRules foreign = new DomainAccessRules(otherSpoke);
+        assertTrue(otherSpoke.registeredPolicies(address(foreign)));
+        assertFalse(spoke.registeredPolicies(address(foreign)));
         vm.prank(policyOwner);
         vm.expectRevert(DomainAccessRules.NotPolicyOwner.selector);
         foreign.setAccessControl(token, BALANCE_OF, READERS_ONLY, 0);
-        // Naming it anyway is the owner's choice: the foreign table has no row, so it admits.
+        // Built for `otherSpoke`, so it is not registered as a policy on `spoke`.
         vm.prank(policyOwner);
+        vm.expectRevert(DomainSpoke.UnregisteredPolicy.selector);
         spoke.setAccessPolicy(token, address(foreign));
-        assertTrue(spoke.canCall(bob, token, _balance(alice)));
     }
 
     function test_rowsSurviveClearingAndRenamingThePolicy() public {

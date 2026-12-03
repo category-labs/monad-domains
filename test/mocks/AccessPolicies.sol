@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity ^0.8.24;
 
-import {IDomainAccessPolicy} from "../../src/interfaces/IDomainAccessControl.sol";
+import {IDomainAccessControl, IDomainAccessPolicy} from "../../src/interfaces/IDomainAccessControl.sol";
 
-/// @notice Answers the same verdict to every question.
+/// @notice Answers the same verdict to every question. Pass a zero `spoke` when deploying as a
+/// self-governed target through `spoke.deployContract`.
 contract ConstantPolicy is IDomainAccessPolicy {
     bool public immutable VERDICT;
 
-    constructor(bool verdict) {
+    constructor(IDomainAccessControl spoke, bool verdict) {
         VERDICT = verdict;
+        if (address(spoke) != address(0)) spoke.registerPolicy();
     }
 
     function canCall(address, address, bytes calldata) external view returns (bool) {
@@ -23,10 +25,11 @@ contract ExpectingPolicy is IDomainAccessPolicy {
     address public immutable CONTEXT;
     bytes32 public immutable DATA_HASH;
 
-    constructor(address caller, address context, bytes memory data) {
+    constructor(IDomainAccessControl spoke, address caller, address context, bytes memory data) {
         CALLER = caller;
         CONTEXT = context;
         DATA_HASH = keccak256(data);
+        spoke.registerPolicy();
     }
 
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
@@ -49,8 +52,9 @@ contract BrokenPolicy {
     Fault public immutable FAULT;
     uint256 public writes;
 
-    constructor(Fault fault) {
+    constructor(IDomainAccessControl spoke, Fault fault) {
         FAULT = fault;
+        spoke.registerPolicy();
     }
 
     /// @dev Same selector as `IDomainAccessPolicy.canCall`, deliberately not a view: the

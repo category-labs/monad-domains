@@ -863,16 +863,16 @@ async function main() {
     "bob -> reader.tryRead(privateToken, bob) [reader approved for every subject]",
   );
 
-  // A policy without canCall fails closed: every call into the token is denied.
+  // A self-policy without canCall fails closed: every call into the token is denied.
   const unanswerable = await sequence(
     ADMIN_KEY,
     spoke,
-    encodeFunctionData({ abi: spokeArt.abi, functionName: "setAccessPolicy", args: [privateToken, reader] }),
+    encodeFunctionData({ abi: spokeArt.abi, functionName: "setAccessPolicy", args: [privateToken, privateToken] }),
   );
   await waitForDomainTx(
     domain,
     unanswerable.domainTxHash,
-    "spoke.setAccessPolicy(privateToken, reader) [no canCall: fails closed]",
+    "spoke.setAccessPolicy(privateToken, privateToken) [no canCall: fails closed]",
   );
   await expectCallDenied("eth_call alice -> balanceOf(alice) under a policy that cannot answer", () =>
     readBalance(ALICE_KEY, alice.address),

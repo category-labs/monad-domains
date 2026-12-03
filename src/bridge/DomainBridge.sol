@@ -29,6 +29,8 @@ contract DomainBridge is IDomainMessageReceiver {
     address public immutable L1_BRIDGE;
 
     /// @notice Policy administrator and initial policy shared by newly created bridged tokens.
+    /// @dev `INITIAL_TOKEN_POLICY` must have opted in on `SPOKE` via `registerPolicy`, which
+    /// permanently prevents it from taking a policy owner or an access policy of its own.
     address public immutable TOKEN_POLICY_OWNER;
     address public immutable INITIAL_TOKEN_POLICY;
 
@@ -49,7 +51,7 @@ contract DomainBridge is IDomainMessageReceiver {
         if (address(spoke).code.length == 0) revert SpokeHasNoCode();
         if (tokenPolicyOwner == address(0)) revert ZeroPolicyOwner();
         if (initialTokenPolicy.code.length == 0) revert PolicyHasNoCode();
-        if (initialTokenPolicy == address(spoke) || spoke.policyOwners(initialTokenPolicy) != address(0)) {
+        if (initialTokenPolicy == address(spoke) || !spoke.registeredPolicies(initialTokenPolicy)) {
             revert InvalidTokenPolicy();
         }
         SPOKE = spoke;
