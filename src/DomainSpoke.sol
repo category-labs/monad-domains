@@ -135,12 +135,14 @@ contract DomainSpoke is IDomainSpoke {
     }
 
     /// @notice Ask the policy named for `context`; no policy means allow.
-    /// @dev The policy has the same selector and receives the original calldata, including any
-    /// trailing bytes. Only a successful call returning exactly one ABI-encoded `true` allows access.
+    /// @dev The policy receives the original calldata, including any trailing bytes.
+    /// Only a successful call returning exactly one ABI-encoded `true` allows access.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
         address policy = accessPolicies[context];
         if (policy == address(0)) return true;
-        (caller, data); // Keep the public parameter names. Both values are already in msg.data.
+        // The spoke and policy both implement IDomainAccessPolicy.canCall, so forwarding msg.data
+        // skips re-encoding the arguments. If either ABI changes, recheck the selector, argument
+        // layout, and return type here.
         (bool ok, bytes32 verdict,) = LowLevelCall.staticcallReturn64Bytes(policy, msg.data);
         return ok && LowLevelCall.returnDataSize() == 32 && uint256(verdict) == 1;
     }
