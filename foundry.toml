@@ -13,3 +13,7 @@ via_ir = false
 runs = 64
 depth = 64
 fail_on_revert = true
+
+[lint]
+# named-struct-fields is an informational lint.
+severity = ["high", "medium", "low", "info"]

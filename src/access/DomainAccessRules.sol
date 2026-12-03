@@ -55,7 +55,7 @@ contract DomainAccessRules is IDomainAccessPolicy {
     {
         if (mode == AccessMode.SubjectMatch && subjectArguments == 0) revert NoSubjectArguments();
         uint16 subjects = mode == AccessMode.SubjectMatch ? subjectArguments : 0;
-        accessControl[target][selector] = AccessRule(mode, subjects);
+        accessControl[target][selector] = AccessRule({mode: mode, subjectArguments: subjects});
         emit AccessControlSet(target, selector, mode, subjects);
     }
 
