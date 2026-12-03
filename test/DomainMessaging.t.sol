@@ -553,9 +553,7 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_retryL1Message_rejectsUnknownMessage() public {
         vm.expectRevert(DomainSpoke.NotFailedMessage.selector);
-        spoke.retryL1Message(
-            MessageLib.Message({sourceChainId: uint64(block.chainid), from: alice, to: bob, data: hex"01", nonce: 0})
-        );
+        spoke.retryL1Message(MessageLib.Message(uint64(block.chainid), alice, bob, hex"01", 0));
     }
 
     // ---------------------------------------------------------------------
