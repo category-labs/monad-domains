@@ -21,11 +21,12 @@ End to end: a sender encrypts a signed domain transaction to the domain's encryp
 
 ## Registering a domain
 
-A domain is identified by its chain ID. A domain is created by calling `registerDomain(domainChainId, validators, quorum, feeRecipient, encryptionPubKey, checkpointInterval, maxUnattestedPeriods)` on the hub. Starting a domain should include the following three steps:
+A domain is identified by its chain ID. A domain is created by calling `registerDomain(domainChainId, validators, quorum, feeRecipient, encryptionPubKey, checkpointInterval, maxUnattestedPeriods)` on the hub. Starting a domain should include the following two steps:
 
 1. **Generate the encryption keypair.** An X25519 key. The secret key goes to every execution client that will serve the domain. The public key is registered on the hub: users encrypt domain transactions to it, and other domains seal their messages to it.
-2. **Configure the execution clients.** Each replica is started with the domain's chain ID, the address its spoke will have, and the key file, plus the hub address as the sequencer contract. Every replica must hold the same secret key to decrypt the ciphertext.
-3. **Deploy the spoke inside the domain.** The spoke is a contract in the domain's own state, not on the L1. Its creation transaction is sequenced through the hub like any other domain transaction.
+2. **Configure the execution clients.** Each replica is started with the domain's chain ID, the key file and the hub's address. Every replica must hold the same secret key to decrypt the ciphertext.
+
+The spoke needs no deployment: the execution client puts it in the domain's genesis state, at `DOMAIN_SPOKE` on every domain.
 
 ## Transactions and Message passing
 
@@ -50,7 +51,7 @@ Everything that enters a domain is pushed by the protocol from L1 events.
 2. The hub forwards a proven envelope as an `EncryptedMessageRecorded` event carrying the source chain, the source nonce and the ciphertext, under the destination's next delivery nonce. It rejects an envelope to a domain that names a sender, a target or a salt, and one bound for a domain without an encryption public key.
 3. The destination client opens the ciphertext and delivers the sender, target and payload it holds through `relayL1Message`, as it delivers an L1 message.
 
-**Encryption public keys of other domains.** A spoke seals to the keys it stores. Anyone calls `sendEncryptionPubKey(domainChainId, spoke, keyChainId)` on the hub with a delivery fee, and the hub records the registered key of `keyChainId` as an L1 message from itself to that spoke. The spoke stores a key only from a delivery whose source is the L1 and whose sender is the hub.
+**Encryption public keys of other domains.** A spoke seals to the keys it stores. Anyone calls `sendEncryptionPubKey(domainChainId, keyChainId)` on the hub with a delivery fee, and the hub records the registered key of `keyChainId` as an L1 message from itself to the domain's spoke, at its genesis address. The spoke stores a key only from a delivery whose source is the L1 and whose sender is the hub.
 
 **Receivers.** A receiver must do all its work or revert. The sender does not set the gas of a delivery: on the L1 it is whatever the relayer supplies, in a domain it is what the attached fee bought, and a retry runs with its caller's gas. A callback that reverts leaves the message retryable, while one that returns normally consumes it for good. So a receiver that carries on after a failed inner call can be given just enough gas to finish without that call, and the message is lost.
 

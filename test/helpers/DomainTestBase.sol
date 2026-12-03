@@ -310,11 +310,13 @@ abstract contract DomainTestBase is Test {
     }
 
     /// @dev Gives `spoke` the encryption public key of `keyChainId` the way the protocol does: the
-    /// hub records the key as an L1 message from itself and the client delivers it.
+    /// hub records the key as an L1 message from itself to `DOMAIN_SPOKE`, and the client delivers
+    /// it. The simulated domains share one test chain, so their spokes cannot all sit at
+    /// `DOMAIN_SPOKE`; the delivery goes to `spoke` in its place.
     function _deliverEncryptionPubKey(DomainHub hub, DomainSpoke spoke, uint64 keyChainId) internal {
         uint64 domainChainId = spoke.DOMAIN_CHAIN_ID();
         uint256 nonce = hub.l1MessageCounts(domainChainId);
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(domainChainId, address(spoke), keyChainId);
+        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(domainChainId, keyChainId);
         bytes32 key = bytes32(hub.encryptionPubKeys(keyChainId));
         bytes memory data = MessageLib.encodeEncryptionPubKey(keyChainId, key);
         vm.prank(spoke.SYSTEM_RELAYER());
