@@ -2,6 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {IDomainHub} from "../interfaces/IDomain.sol";
+import {LatestBlock} from "./LatestBlock.sol";
+import {QueueConfig} from "./QueueConfig.sol";
 
 /// @notice A domain's input queue in the hub's storage: the inputs its latest attested
 /// checkpoint does not cover yet.
@@ -52,9 +54,9 @@ library InputQueue {
     uint8 internal constant BLOCK = 4;
 
     /// @dev Words of the first page.
-    uint256 internal constant LATEST = 0;
+    uint256 private constant LATEST = 0;
     uint256 internal constant STATE = 1;
-    uint256 internal constant CONFIG = 2;
+    uint256 private constant CONFIG = 2;
     uint256 private constant TABLE = 3;
     uint256 private constant DATA = 128;
 
@@ -73,16 +75,32 @@ library InputQueue {
         return uint256(keccak256(abi.encode(domainChainId, "monad.domains.input-queue"))) & ~uint256(0x7f);
     }
 
-    function load(uint256 queue, uint256 word) internal view returns (uint256 value) {
+    function load(uint256 queue, uint256 word) private view returns (uint256 value) {
         assembly ("memory-safe") {
             value := sload(add(queue, word))
         }
     }
 
-    function store(uint256 queue, uint256 word, uint256 value) internal {
+    function store(uint256 queue, uint256 word, uint256 value) private {
         assembly ("memory-safe") {
             sstore(add(queue, word), value)
         }
+    }
+
+    function loadLatest(uint256 queue) internal view returns (LatestBlock) {
+        return LatestBlock.wrap(load(queue, LATEST));
+    }
+
+    function storeLatest(uint256 queue, LatestBlock latest) internal {
+        store(queue, LATEST, LatestBlock.unwrap(latest));
+    }
+
+    function loadConfig(uint256 queue) internal view returns (QueueConfig) {
+        return QueueConfig.wrap(load(queue, CONFIG));
+    }
+
+    function storeConfig(uint256 queue, QueueConfig config) internal {
+        store(queue, CONFIG, QueueConfig.unwrap(config));
     }
 
     function loadState(uint256 queue) internal view returns (State memory state) {
