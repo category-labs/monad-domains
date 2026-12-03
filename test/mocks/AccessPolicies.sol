@@ -16,21 +16,16 @@ contract ConstantPolicy is IDomainAccessPolicy {
     }
 }
 
-/// @notice Admits exactly one (caller, context, calldata) triple, fixed at construction, so a
-/// test can check that the spoke forwards its arguments untouched.
-contract ExpectingPolicy is IDomainAccessPolicy {
-    address public immutable CALLER;
-    address public immutable CONTEXT;
-    bytes32 public immutable DATA_HASH;
+/// @notice Admits only the exact calldata given at construction.
+contract CalldataPolicy is IDomainAccessPolicy {
+    bytes32 private immutable CALLDATA_HASH;
 
-    constructor(address caller, address context, bytes memory data) {
-        CALLER = caller;
-        CONTEXT = context;
-        DATA_HASH = keccak256(data);
+    constructor(bytes memory query) {
+        CALLDATA_HASH = keccak256(query);
     }
 
-    function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
-        return caller == CALLER && context == CONTEXT && keccak256(data) == DATA_HASH;
+    function canCall(address, address, bytes calldata) external view returns (bool) {
+        return keccak256(msg.data) == CALLDATA_HASH;
     }
 }
 
