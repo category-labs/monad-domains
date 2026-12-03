@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IDomainHub, IDomainSpoke} from "../src/interfaces/IDomain.sol";
+import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
 import {IDomainMessageReceiver} from "../src/interfaces/IDomainMessageReceiver.sol";
 import {MessageLib} from "../src/libraries/MessageLib.sol";
 import {DomainHub} from "../src/DomainHub.sol";
@@ -53,87 +54,93 @@ contract DomainMessagingTest is DomainTestBase {
     // ---------------------------------------------------------------------
 
     function test_register_rejectsL1ChainId() public {
-        vm.expectRevert(DomainHub.L1ChainIdNotAllowed.selector);
-        _register(uint64(block.chainid), feeRecipient, "", 1);
+        vm.expectRevert(IDomainHub.L1ChainIdNotAllowed.selector);
+        _register(uint64(block.chainid), feeRecipient, ENCRYPTION_PUB_KEY, 1);
     }
 
     function test_register_rejectsDuplicate() public {
-        vm.expectRevert(DomainHub.DomainAlreadyRegistered.selector);
-        _register(CHAIN_ID, feeRecipient, "", 1);
+        vm.expectRevert(IDomainHub.DomainAlreadyRegistered.selector);
+        _register(CHAIN_ID, feeRecipient, ENCRYPTION_PUB_KEY, 1);
     }
 
     function test_register_rejectsZeroQuorum() public {
-        vm.expectRevert(DomainHub.ZeroQuorum.selector);
-        hub.registerDomain(4444, _validators(), 0, feeRecipient, "", 1, MAX_UNATTESTED_PERIODS);
+        vm.expectRevert(IDomainHub.ZeroQuorum.selector);
+        hub.registerDomain(4444, _validators(), 0, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsQuorumAboveValidatorCount() public {
-        vm.expectRevert(DomainHub.QuorumExceedsValidators.selector);
-        hub.registerDomain(4444, _validators(), 4, feeRecipient, "", 1, MAX_UNATTESTED_PERIODS);
+        vm.expectRevert(IDomainHub.QuorumExceedsValidators.selector);
+        hub.registerDomain(4444, _validators(), 4, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsQuorumNotMajority() public {
         // 1 of 3.
-        vm.expectRevert(DomainHub.QuorumNotMajority.selector);
-        hub.registerDomain(4444, _validators(), 1, feeRecipient, "", 1, MAX_UNATTESTED_PERIODS);
+        vm.expectRevert(IDomainHub.QuorumNotMajority.selector);
+        hub.registerDomain(4444, _validators(), 1, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
         // Exactly half is not a majority: two halves could each attest.
         address[] memory four = new address[](4);
         for (uint256 i = 0; i < 4; i++) {
             four[i] = vm.addr(i + 1);
         }
-        vm.expectRevert(DomainHub.QuorumNotMajority.selector);
-        hub.registerDomain(4444, four, 2, feeRecipient, "", 1, MAX_UNATTESTED_PERIODS);
-        hub.registerDomain(4444, four, 3, feeRecipient, "", 1, MAX_UNATTESTED_PERIODS);
+        vm.expectRevert(IDomainHub.QuorumNotMajority.selector);
+        hub.registerDomain(4444, four, 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        hub.registerDomain(4444, four, 3, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
         assertEq(hub.quorums(4444), 3);
     }
 
     function test_register_rejectsZeroValidator() public {
         address[] memory validators = new address[](1);
         validators[0] = address(0);
-        vm.expectRevert(DomainHub.ZeroValidator.selector);
-        hub.registerDomain(4444, validators, 1, feeRecipient, "", 1, MAX_UNATTESTED_PERIODS);
+        vm.expectRevert(IDomainHub.ZeroValidator.selector);
+        hub.registerDomain(4444, validators, 1, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsDuplicateValidator() public {
         address[] memory validators = new address[](2);
         validators[0] = vm.addr(K1);
         validators[1] = vm.addr(K1);
-        vm.expectRevert(DomainHub.DuplicateValidator.selector);
-        hub.registerDomain(4444, validators, 2, feeRecipient, "", 1, MAX_UNATTESTED_PERIODS);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DuplicateValidator.selector, vm.addr(K1)));
+        hub.registerDomain(4444, validators, 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsZeroFeeRecipient() public {
-        vm.expectRevert(DomainHub.ZeroFeeRecipient.selector);
-        _register(4444, address(0), "", 1);
+        vm.expectRevert(IDomainHub.ZeroFeeRecipient.selector);
+        _register(4444, address(0), ENCRYPTION_PUB_KEY, 1);
     }
 
     function test_register_rejectsZeroCheckpointInterval() public {
-        vm.expectRevert(DomainHub.ZeroCheckpointInterval.selector);
-        _register(4444, feeRecipient, "", 0);
+        vm.expectRevert(IDomainHub.ZeroCheckpointInterval.selector);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 0);
     }
 
     function test_register_rejectsPeriodLimitOutOfRange() public {
-        vm.expectRevert(DomainHub.InvalidMaxUnattestedPeriods.selector);
-        hub.registerDomain(4444, _validators(), 2, feeRecipient, "", 1, 0);
-        vm.expectRevert(DomainHub.InvalidMaxUnattestedPeriods.selector);
-        hub.registerDomain(4444, _validators(), 2, feeRecipient, "", 1, 51);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.InvalidMaxUnattestedPeriods.selector, uint8(50)));
+        hub.registerDomain(4444, _validators(), 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, 0);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.InvalidMaxUnattestedPeriods.selector, uint8(50)));
+        hub.registerDomain(4444, _validators(), 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, 51);
     }
 
     function test_register_rejectsMalformedEncryptionPubKey() public {
-        vm.expectRevert(DomainHub.InvalidEncryptionPubKey.selector);
+        vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
         _register(4444, feeRecipient, hex"c0ffee", 1);
 
-        vm.expectRevert(DomainHub.InvalidEncryptionPubKey.selector);
+        vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
         _register(4444, feeRecipient, bytes.concat(ENCRYPTION_PUB_KEY, hex"00"), 1);
+
+        vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
+        _register(4444, feeRecipient, "", 1);
+
+        vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
+        _register(4444, feeRecipient, new bytes(32), 1);
     }
 
     function test_register_storesConfig() public {
         vm.expectEmit(true, true, false, true, address(hub));
         emit IDomainHub.DomainRegistered(4444, feeRecipient, 25);
         vm.expectEmit(true, false, false, true, address(hub));
-        emit IDomainHub.EncryptionPubKeyRegistered(4444, "");
+        emit IDomainHub.EncryptionPubKeyRegistered(4444, ENCRYPTION_PUB_KEY);
         vm.prank(stranger); // registration is permissionless; the caller gets no role
-        _register(4444, feeRecipient, "", 25);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 25);
 
         assertTrue(hub.isDomainRegistered(4444));
         assertFalse(hub.isDomainRegistered(5555));
@@ -141,7 +148,7 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(hub.checkpointIntervals(4444), 25);
         assertEq(hub.maxUnattestedPeriods(4444), MAX_UNATTESTED_PERIODS);
         assertEq(hub.quorums(4444), 2);
-        assertEq(hub.encryptionPubKeys(4444), "");
+        assertEq(hub.encryptionPubKeys(4444), ENCRYPTION_PUB_KEY);
         assertEq(hub.getValidators(4444), _validators());
     }
 
@@ -160,7 +167,7 @@ contract DomainMessagingTest is DomainTestBase {
     // ---------------------------------------------------------------------
 
     function test_sendL1Message_rejectsUnregisteredDomain() public {
-        vm.expectRevert(DomainHub.DomainNotRegistered.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
         hub.sendL1Message(9999, bob, hex"01");
     }
 
@@ -181,7 +188,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendL1Message_noncesArePerDomain() public {
-        _register(4444, feeRecipient, "", 1);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
 
         // Each domain assigns its own gapless nonce sequence, checked via the emitted
         // preimages.
@@ -244,7 +251,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendL1Message_holdsFeeAndRecordsIt() public {
-        _register(4444, feeRecipient, "", 1);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
 
         vm.expectEmit(address(hub));
         emit IDomainHub.L1MessageRecorded(
@@ -270,7 +277,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendEncryptionPubKey_recordsAHubMessageToTheSpoke() public {
-        _registerKeyedDomain(hub, 8888, K1);
+        _registerDomain(hub, 8888, K1);
         bytes memory data = MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888)));
         MessageLib.Message memory message =
             MessageLib.Message(uint64(block.chainid), address(hub), address(spoke), data, 0);
@@ -294,17 +301,14 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendEncryptionPubKey_rejectsUnregisteredDomainMissingKeyAndLowFee() public {
-        _register(4444, feeRecipient, "", 1);
-        _registerKeyedDomain(hub, 8888, K1);
-        vm.expectRevert(DomainHub.DomainNotRegistered.selector);
+        _registerDomain(hub, 8888, K1);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
         hub.sendEncryptionPubKey{value: DELIVERY_FEE}(9999, address(spoke), 8888);
-        vm.expectRevert(DomainHub.NoEncryptionPubKey.selector);
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, address(spoke), 4444); // registered without a key
-        vm.expectRevert(DomainHub.NoEncryptionPubKey.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.NoEncryptionPubKey.selector, uint64(9999)));
         hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, address(spoke), 9999); // not registered
         uint256 minimum =
             hub.minDeliveryFee(MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888))).length);
-        vm.expectRevert(DomainHub.DeliveryFeeTooLow.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
         hub.sendEncryptionPubKey{value: minimum - 1}(CHAIN_ID, address(spoke), 8888);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 0);
         hub.sendEncryptionPubKey{value: minimum}(CHAIN_ID, address(spoke), 8888);
@@ -312,7 +316,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendL1Message_doesNotDependOnFeeRecipient() public {
-        _register(4444, address(new RejectingFeeRecipient()), "", 1);
+        _register(4444, address(new RejectingFeeRecipient()), ENCRYPTION_PUB_KEY, 1);
 
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(4444, bob, hex"01");
@@ -326,7 +330,7 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(minimum, (200_000 + 48 * 300) * hub.DOMAIN_GAS_PRICE());
 
         vm.prank(alice);
-        vm.expectRevert(DomainHub.DeliveryFeeTooLow.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
         hub.sendL1Message{value: minimum - 1}(CHAIN_ID, bob, data);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 0);
 
@@ -354,7 +358,7 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_relayL1Message_onlySystemRelayer() public {
         vm.prank(stranger);
-        vm.expectRevert(DomainSpoke.NotSystemRelayer.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, stranger));
         spoke.relayL1Message(uint64(block.chainid), alice, bob, hex"01", 0);
     }
 
@@ -379,9 +383,9 @@ contract DomainMessagingTest is DomainTestBase {
 
         // Nonces are strictly increasing: a delivered nonce cannot be replayed and no earlier
         // nonce can be delivered afterwards.
-        vm.expectRevert(DomainSpoke.OutOfOrderNonce.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 4));
         spoke.relayL1Message(uint64(block.chainid), alice, bob, hex"01", 3);
-        vm.expectRevert(DomainSpoke.OutOfOrderNonce.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 4));
         spoke.relayL1Message(uint64(block.chainid), alice, bob, hex"02", 1);
         vm.stopPrank();
     }
@@ -405,7 +409,15 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(spoke.nextL1Nonce(), 1);
 
         // Retry fails while the target still rejects; the failed mark is retained.
-        vm.expectRevert(DomainSpoke.RetryFailed.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainSpoke.WrappedError.selector,
+                address(receiver),
+                IDomainMessageReceiver.onDomainMessage.selector,
+                abi.encodeWithSignature("Error(string)", "RecordingReceiver: rejecting"),
+                abi.encodeWithSelector(IDomainSpoke.RetryFailed.selector)
+            )
+        );
         spoke.retryL1Message(message);
         assertTrue(spoke.failedL1Messages(messageHash));
 
@@ -421,7 +433,7 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(receiver.lastFrom(), alice);
 
         // A retried message cannot be replayed.
-        vm.expectRevert(DomainSpoke.NotFailedMessage.selector);
+        vm.expectRevert(IDomainSpoke.NotFailedMessage.selector);
         spoke.retryL1Message(message);
     }
 
@@ -440,7 +452,7 @@ contract DomainMessagingTest is DomainTestBase {
 
         // The skipped nonce is consumed for good: it cannot be delivered afterwards.
         vm.prank(spoke.SYSTEM_RELAYER());
-        vm.expectRevert(DomainSpoke.OutOfOrderNonce.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 3));
         spoke.relayL1Message(uint64(block.chainid), alice, address(receiver), hex"03", 1);
     }
 
@@ -483,37 +495,54 @@ contract DomainMessagingTest is DomainTestBase {
         RecordingReceiver receiver = new RecordingReceiver();
 
         vm.prank(spoke.SYSTEM_RELAYER());
-        vm.expectRevert();
+        vm.expectRevert(IDomainSpoke.InsufficientDeliveryGas.selector);
         spoke.relayL1Message{gas: 70_000}(uint64(block.chainid), alice, address(receiver), hex"01", 0);
         assertEq(spoke.nextL1Nonce(), 0);
     }
 
     function test_onDomainMessage_storesKeysOnlyFromHubDeliveries() public {
-        _registerKeyedDomain(hub, 8888, K1);
+        _registerDomain(hub, 8888, K1);
         bytes32 key = bytes32(hub.encryptionPubKeys(8888));
         bytes memory data = MessageLib.encodeEncryptionPubKey(8888, key);
 
         // Not a delivery: a direct call, even from the hub's address.
         vm.prank(address(hub));
-        vm.expectRevert(DomainSpoke.NotDelivery.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, address(hub)));
         spoke.onDomainMessage(uint64(block.chainid), address(hub), data);
 
         // Deliveries not from the hub on the L1 fail and store nothing.
+        MessageLib.Message memory wrongSender =
+            MessageLib.Message(uint64(block.chainid), alice, address(spoke), data, 0);
+        MessageLib.Message memory wrongChain = MessageLib.Message(8888, address(hub), address(spoke), data, 1);
         vm.startPrank(spoke.SYSTEM_RELAYER());
-        spoke.relayL1Message(uint64(block.chainid), alice, address(spoke), data, 0);
-        spoke.relayL1Message(8888, address(hub), address(spoke), data, 1);
+        spoke.relayL1Message(wrongSender.sourceChainId, wrongSender.from, wrongSender.to, wrongSender.data, 0);
+        spoke.relayL1Message(wrongChain.sourceChainId, wrongChain.from, wrongChain.to, wrongChain.data, 1);
         vm.stopPrank();
         assertEq(spoke.encryptionPubKeys(8888), bytes32(0));
-        assertTrue(
-            spoke.failedL1Messages(
-                MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), alice, address(spoke), data, 0))
+        assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(wrongSender)));
+        assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(wrongChain)));
+
+        // Retrying exposes the spoke's own callback errors wrapped under ERC-7751.
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainSpoke.WrappedError.selector,
+                address(spoke),
+                IDomainMessageReceiver.onDomainMessage.selector,
+                abi.encodeWithSelector(IDomainSpoke.NotFromHub.selector),
+                abi.encodeWithSelector(IDomainSpoke.RetryFailed.selector)
             )
         );
-        assertTrue(
-            spoke.failedL1Messages(
-                MessageLib.hashMessage(MessageLib.Message(8888, address(hub), address(spoke), data, 1))
+        spoke.retryL1Message(wrongSender);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainSpoke.WrappedError.selector,
+                address(spoke),
+                IDomainMessageReceiver.onDomainMessage.selector,
+                abi.encodeWithSelector(IDomainSpoke.NotFromHub.selector),
+                abi.encodeWithSelector(IDomainSpoke.RetryFailed.selector)
             )
         );
+        spoke.retryL1Message(wrongChain);
 
         // The hub's own message stores the key.
         vm.expectEmit(address(spoke));
@@ -530,13 +559,13 @@ contract DomainMessagingTest is DomainTestBase {
         uint64 destination = 0x510000004eaf;
         bytes32 slot = 0x7b4e93f8fe9bc472b1fac84156f4243b62a421ce301fbbe4cb12ff9ad4c799aa;
         assertEq(slot, keccak256(abi.encode(uint256(destination), uint256(7))));
-        _registerKeyedDomain(hub, destination, K1);
+        _registerDomain(hub, destination, K1);
         _deliverEncryptionPubKey(hub, spoke, destination);
         assertEq(vm.load(address(spoke), slot), bytes32(hub.encryptionPubKeys(destination)));
     }
 
     function test_failedEncryptionPubKeyDeliveryIsRetryable() public {
-        _registerKeyedDomain(hub, 8888, K1);
+        _registerDomain(hub, 8888, K1);
         bytes32 key = bytes32(hub.encryptionPubKeys(8888));
         MessageLib.Message memory message = MessageLib.Message(
             uint64(block.chainid), address(hub), address(spoke), MessageLib.encodeEncryptionPubKey(8888, key), 0
@@ -551,8 +580,44 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(spoke.encryptionPubKeys(8888), key);
     }
 
+    function test_retryL1Message_wrapsEmptyRevertAndOutOfGasUnderErc7751() public {
+        EmptyRevertingReceiver emptyReverter = new EmptyRevertingReceiver();
+        GasExhaustingReceiver oogReceiver = new GasExhaustingReceiver();
+        MessageLib.Message memory emptyMsg =
+            MessageLib.Message(uint64(block.chainid), alice, address(emptyReverter), hex"01", 0);
+        MessageLib.Message memory oogMsg =
+            MessageLib.Message(uint64(block.chainid), alice, address(oogReceiver), hex"02", 1);
+
+        vm.startPrank(spoke.SYSTEM_RELAYER());
+        spoke.relayL1Message(emptyMsg.sourceChainId, emptyMsg.from, emptyMsg.to, emptyMsg.data, emptyMsg.nonce);
+        spoke.relayL1Message{gas: 1_000_000}(oogMsg.sourceChainId, oogMsg.from, oogMsg.to, oogMsg.data, oogMsg.nonce);
+        vm.stopPrank();
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainSpoke.WrappedError.selector,
+                address(emptyReverter),
+                IDomainMessageReceiver.onDomainMessage.selector,
+                bytes(""),
+                abi.encodeWithSelector(IDomainSpoke.RetryFailed.selector)
+            )
+        );
+        spoke.retryL1Message(emptyMsg);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainSpoke.WrappedError.selector,
+                address(oogReceiver),
+                IDomainMessageReceiver.onDomainMessage.selector,
+                bytes(""),
+                abi.encodeWithSelector(IDomainSpoke.RetryFailed.selector)
+            )
+        );
+        spoke.retryL1Message{gas: 1_000_000}(oogMsg);
+    }
+
     function test_retryL1Message_rejectsUnknownMessage() public {
-        vm.expectRevert(DomainSpoke.NotFailedMessage.selector);
+        vm.expectRevert(IDomainSpoke.NotFailedMessage.selector);
         spoke.retryL1Message(MessageLib.Message(uint64(block.chainid), alice, bob, hex"01", 0));
     }
 
@@ -607,7 +672,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendDomainMessage_sealsDomainBoundMessagesThroughThePrecompile() public {
-        _registerKeyedDomain(hub, 8888, K1);
+        _registerDomain(hub, 8888, K1);
         _deliverEncryptionPubKey(hub, spoke, 8888);
         // No sender, target or salt; the data is (alice, bob, 0xcafe) sealed by this spoke for
         // 8888 under nonce 0 with 8888's key, as the mock seals it.
@@ -634,10 +699,10 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendDomainMessage_requiresSaltOnlyForTheL1() public {
-        _registerKeyedDomain(hub, 8888, K1);
+        _registerDomain(hub, 8888, K1);
         _deliverEncryptionPubKey(hub, spoke, 8888);
         vm.startPrank(alice);
-        vm.expectRevert(DomainSpoke.ZeroSalt.selector);
+        vm.expectRevert(IDomainSpoke.ZeroSalt.selector);
         spoke.sendDomainMessage(uint64(block.chainid), bob, hex"cafe", bytes32(0));
         spoke.sendDomainMessage(8888, bob, hex"cafe", bytes32(0));
         vm.stopPrank();
@@ -646,14 +711,14 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_sendDomainMessage_rejectsDestinationWithoutEncryptionPubKey() public {
         vm.prank(alice);
-        vm.expectRevert(DomainSpoke.NoEncryptionPubKey.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionPubKey.selector, uint64(8888)));
         spoke.sendDomainMessage(8888, bob, hex"cafe", TEST_SALT);
         assertEq(spoke.domainMessageCount(), 0);
         assertEq(precompile.seals(), 0);
     }
 
     function test_sendDomainMessage_rejectsAResultNoLongerThanThePlaintext() public {
-        _registerKeyedDomain(hub, 8888, K1);
+        _registerDomain(hub, 8888, K1);
         _deliverEncryptionPubKey(hub, spoke, 8888);
         bytes memory plaintext = MessageLib.encodePlaintext(alice, bob, hex"cafe");
         bytes[2] memory results = [bytes(""), plaintext];
@@ -664,14 +729,14 @@ contract DomainMessagingTest is DomainTestBase {
                 abi.encode(results[i])
             );
             vm.prank(alice);
-            vm.expectRevert(DomainSpoke.InvalidCiphertext.selector);
+            vm.expectRevert(IDomainSpoke.InvalidCiphertext.selector);
             spoke.sendDomainMessage(8888, bob, hex"cafe", TEST_SALT);
         }
         assertEq(spoke.domainMessageCount(), 0);
     }
 
     function test_sendDomainMessage_revertsWithoutThePrecompile() public {
-        _registerKeyedDomain(hub, 8888, K1);
+        _registerDomain(hub, 8888, K1);
         _deliverEncryptionPubKey(hub, spoke, 8888);
         vm.etch(DOMAIN_ENCRYPTION_PRECOMPILE, "");
         vm.prank(alice);
@@ -685,7 +750,7 @@ contract DomainMessagingTest is DomainTestBase {
     // ---------------------------------------------------------------------
 
     function test_sequenceToDomain_holdsFeeAndEmits() public {
-        _register(4444, feeRecipient, "", 1);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
 
         vm.expectEmit(address(hub));
         emit IDomainHub.DomainTransactionSequenced(4444, hex"c0ffee", 0.1 ether);
@@ -698,7 +763,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_domainBlockGasLimit_boundsEveryDomainPerL1Block() public {
-        _register(4444, feeRecipient, "", 1);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
         uint256 price = hub.DOMAIN_GAS_PRICE();
         uint256 cap = hub.DOMAIN_BLOCK_GAS_LIMIT();
 
@@ -711,10 +776,14 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(blockNumber, block.number);
         assertEq(gasSold, cap);
         vm.prank(alice);
-        vm.expectRevert(DomainHub.DomainBlockGasLimitExceeded.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainHub.DomainBlockGasLimitExceeded.selector, cap + _sequencingFee(3) / price, cap
+            )
+        );
         hub.sequenceToDomain{value: _sequencingFee(3)}(CHAIN_ID, hex"c0ffee");
         vm.prank(alice);
-        vm.expectRevert(DomainHub.DomainBlockGasLimitExceeded.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainBlockGasLimitExceeded.selector, cap + 300_000, cap));
         hub.sendL1Message{value: 300_000 * price}(CHAIN_ID, bob, hex"01");
 
         // Other domains and later blocks have their own budgets.
@@ -734,25 +803,25 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(minimum, _sequencingFee(3));
 
         vm.startPrank(alice);
-        vm.expectRevert(DomainHub.SequencingFeeTooLow.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.SequencingFeeTooLow.selector, minimum));
         hub.sequenceToDomain(CHAIN_ID, hex"c0ffee");
-        vm.expectRevert(DomainHub.SequencingFeeTooLow.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.SequencingFeeTooLow.selector, minimum));
         hub.sequenceToDomain{value: minimum - 1}(CHAIN_ID, hex"c0ffee");
         hub.sequenceToDomain{value: minimum}(CHAIN_ID, hex"c0ffee");
         // The same fee does not cover a longer payload.
-        vm.expectRevert(DomainHub.SequencingFeeTooLow.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.SequencingFeeTooLow.selector, hub.minSequencingFee(4)));
         hub.sequenceToDomain{value: minimum}(CHAIN_ID, hex"c0ffee00");
         vm.stopPrank();
     }
 
     function test_sequenceToDomain_rejectsUnregisteredDomain() public {
-        vm.expectRevert(DomainHub.DomainNotRegistered.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
         hub.sequenceToDomain(9999, hex"01");
     }
 
     function test_sequenceToDomain_doesNotDependOnFeeRecipient() public {
         address rejecting = address(new RejectingFeeRecipient());
-        _register(4444, rejecting, "", 1);
+        _register(4444, rejecting, ENCRYPTION_PUB_KEY, 1);
 
         vm.expectEmit(address(hub));
         emit IDomainHub.DomainTransactionSequenced(4444, hex"01", 0.1 ether);
@@ -766,8 +835,8 @@ contract DomainMessagingTest is DomainTestBase {
     // ---------------------------------------------------------------------
 
     function test_withdrawFees_paysRecipientAndClearsBalance() public {
-        _register(4444, feeRecipient, "", 1);
-        _registerKeyedDomain(hub, 8888, K1);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _registerDomain(hub, 8888, K1);
         vm.startPrank(alice);
         hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
         hub.sendL1Message{value: 0.05 ether}(4444, bob, hex"01");
@@ -787,7 +856,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_withdrawFees_keepsDomainsSeparate() public {
-        _register(4444, feeRecipient, "", 1);
+        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
         vm.startPrank(alice);
         hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
         hub.sequenceToDomain{value: 0.3 ether}(CHAIN_ID, hex"c0ffee");
@@ -800,16 +869,17 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_withdrawFees_rejectsUnregisteredDomain() public {
-        vm.expectRevert(DomainHub.DomainNotRegistered.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
         hub.withdrawFees(9999);
     }
 
     function test_withdrawFees_revertsAndKeepsFeesIfRecipientRejects() public {
-        _register(4444, address(new RejectingFeeRecipient()), "", 1);
+        address rejector = address(new RejectingFeeRecipient());
+        _register(4444, rejector, ENCRYPTION_PUB_KEY, 1);
         vm.prank(alice);
         hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
 
-        vm.expectRevert(DomainHub.FeeTransferFailed.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.FeeTransferFailed.selector, rejector, 0.1 ether));
         hub.withdrawFees(4444);
         assertEq(hub.accruedFees(4444), 0.1 ether);
         assertEq(address(hub).balance, 0.1 ether);
@@ -817,7 +887,7 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_withdrawFees_reentrantRecipientIsPaidOnce() public {
         ReentrantFeeRecipient reentrant = new ReentrantFeeRecipient(hub, 4444);
-        _register(4444, address(reentrant), "", 1);
+        _register(4444, address(reentrant), ENCRYPTION_PUB_KEY, 1);
         vm.startPrank(alice);
         hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
         hub.sequenceToDomain{value: 0.3 ether}(CHAIN_ID, hex"c0ffee");
@@ -858,6 +928,15 @@ contract GasMeteringReceiver is IDomainMessageReceiver {
 
     function onDomainMessage(uint64, address, bytes calldata) external {
         lastGas = gasleft();
+    }
+}
+
+/// @dev Reverts with empty return data.
+contract EmptyRevertingReceiver is IDomainMessageReceiver {
+    function onDomainMessage(uint64, address, bytes calldata) external pure {
+        assembly {
+            revert(0, 0)
+        }
     }
 }
 

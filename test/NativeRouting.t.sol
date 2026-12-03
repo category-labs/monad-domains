@@ -5,6 +5,7 @@ import {DomainAccessRules} from "../src/access/DomainAccessRules.sol";
 
 import {Vm} from "forge-std/Test.sol";
 import {IDomainHub, IDomainSpoke} from "../src/interfaces/IDomain.sol";
+import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
 import {DomainHub} from "../src/DomainHub.sol";
 import {DomainSpoke} from "../src/DomainSpoke.sol";
 import {DomainBridge} from "../src/bridge/DomainBridge.sol";
@@ -42,8 +43,8 @@ contract NativeRoutingTest is DomainTestBase {
         vm.chainId(L1);
         hub = _deployHub(address(this));
         _register(hub, A);
-        _registerKeyedDomain(hub, B, KEY);
-        _registerKeyedDomain(hub, C, KEY);
+        _registerDomain(hub, B, KEY);
+        _registerDomain(hub, C, KEY);
         spokeA = new DomainSpoke(A, L1, address(hub));
         spokeB = new DomainSpoke(B, L1, address(hub));
         receiver = new CrossDomainReceiver(address(spokeB), A, alice);
@@ -200,12 +201,12 @@ contract NativeRoutingTest is DomainTestBase {
     function test_sendRejectsSameDomainZeroTargetAndUnknownDestinationKey() public {
         vm.chainId(A);
         vm.startPrank(alice);
-        vm.expectRevert(DomainSpoke.SameDomain.selector);
+        vm.expectRevert(IDomainSpoke.SameDomain.selector);
         spokeA.sendDomainMessage(A, address(receiver), hex"", TEST_SALT);
-        vm.expectRevert(DomainSpoke.ZeroTarget.selector);
+        vm.expectRevert(IDomainAccessControl.ZeroAddress.selector);
         spokeA.sendDomainMessage(B, address(0), hex"", TEST_SALT);
         // Spoke A holds no key for domain 1234.
-        vm.expectRevert(DomainSpoke.NoEncryptionPubKey.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionPubKey.selector, uint64(1234)));
         spokeA.sendDomainMessage(1234, address(receiver), hex"", TEST_SALT);
         vm.stopPrank();
         vm.chainId(L1);
@@ -259,7 +260,7 @@ contract NativeRoutingTest is DomainTestBase {
         assertEq(hub.l1MessageCounts(B), 1);
         assertEq(receiver.calls(), 0);
         assertEq(l1Receiver.calls(), 1, "forwarding must not execute an L1 operation");
-        vm.expectRevert(DomainHub.RetryOnDestinationDomain.selector);
+        vm.expectRevert(IDomainHub.RetryOnDestinationDomain.selector);
         hub.retryDomainMessage(remote);
         _deliver(envelope);
         assertEq(receiver.calls(), 1);
@@ -279,7 +280,7 @@ contract NativeRoutingTest is DomainTestBase {
             data: hex"c0ffee"
         });
         _post(hub, A, _id(message));
-        vm.expectRevert(DomainHub.DestinationNotRegistered.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(1234)));
         hub.relayDomainMessage(message, _id(message), new bytes32[](0));
         assertFalse(hub.relayedDomainMessages(A, _id(message)));
     }
@@ -287,22 +288,22 @@ contract NativeRoutingTest is DomainTestBase {
     function test_rejectsUnknownSourceDestinationSameChainAndNonCanonicalShapes() public {
         MessageLib.DomainMessage memory message = _send(address(receiver), hex"");
         message.sourceChainId = 1234;
-        vm.expectRevert(DomainHub.SourceNotRegistered.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(1234)));
         hub.relayDomainMessage(message, bytes32(0), new bytes32[](0));
         message.sourceChainId = A;
         message.destinationChainId = 1234;
-        vm.expectRevert(DomainHub.UnknownAnchor.selector);
+        vm.expectRevert(IDomainHub.UnknownAnchor.selector);
         hub.relayDomainMessage(message, bytes32(0), new bytes32[](0));
         message.destinationChainId = A;
-        vm.expectRevert(DomainHub.SameDomain.selector);
+        vm.expectRevert(IDomainHub.SameDomain.selector);
         hub.relayDomainMessage(message, bytes32(0), new bytes32[](0));
         message.destinationChainId = B;
         message.to = address(receiver);
-        vm.expectRevert(DomainHub.EncryptedMessageWithTarget.selector);
+        vm.expectRevert(IDomainHub.EncryptedMessageWithTarget.selector);
         hub.relayDomainMessage(message, bytes32(0), new bytes32[](0));
         message.to = address(0);
         message.from = alice;
-        vm.expectRevert(DomainHub.EncryptedMessageWithSender.selector);
+        vm.expectRevert(IDomainHub.EncryptedMessageWithSender.selector);
         hub.relayDomainMessage(message, bytes32(0), new bytes32[](0));
     }
 
@@ -336,7 +337,7 @@ contract NativeRoutingTest is DomainTestBase {
             receiver.setReject(fails);
             _deliver(envelopes[i]);
             if (!fails) initiallyDelivered++;
-            vm.expectRevert(DomainHub.MessageAlreadyRelayed.selector);
+            vm.expectRevert(IDomainHub.MessageAlreadyRelayed.selector);
             hub.relayDomainMessage(message, anchor, proof);
         }
         assertEq(receiver.calls(), initiallyDelivered);
@@ -356,23 +357,23 @@ contract NativeRoutingTest is DomainTestBase {
         bytes32 anchor = _attestBatch(hub, spokeA, KEY);
         _post(hub, C, anchor); // Even reattestation under another source cannot change its identity.
         field = uint8(bound(field, 0, 6));
-        bytes4 error = DomainHub.InvalidProof.selector;
+        bytes4 error = IDomainHub.InvalidProof.selector;
         if (field == 0) message.sourceChainId = C;
         if (field == 1) message.destinationChainId = C;
         if (field == 2) {
             // Naming a sender or a target is rejected before the proof is consulted.
             message.from = address(123);
-            error = DomainHub.EncryptedMessageWithSender.selector;
+            error = IDomainHub.EncryptedMessageWithSender.selector;
         }
         if (field == 3) {
             message.to = address(123);
-            error = DomainHub.EncryptedMessageWithTarget.selector;
+            error = IDomainHub.EncryptedMessageWithTarget.selector;
         }
         if (field == 4) message.sourceNonce++;
         if (field == 5) message.data = hex"abce";
         if (field == 6) {
             message.salt = TEST_SALT;
-            error = DomainHub.EncryptedMessageWithSalt.selector;
+            error = IDomainHub.EncryptedMessageWithSalt.selector;
         }
         vm.expectRevert(error);
         hub.relayDomainMessage(message, anchor, new bytes32[](0));
@@ -388,10 +389,10 @@ contract NativeRoutingTest is DomainTestBase {
         _register(other, A);
         _register(other, B);
         _post(other, A, anchor);
-        vm.expectRevert(DomainHub.InvalidProof.selector);
+        vm.expectRevert(IDomainHub.InvalidProof.selector);
         other.relayDomainMessage(message, anchor, new bytes32[](0));
         vm.chainId(2);
-        vm.expectRevert(DomainHub.InvalidProof.selector);
+        vm.expectRevert(IDomainHub.InvalidProof.selector);
         hub.relayDomainMessage(message, anchor, new bytes32[](0));
         vm.chainId(L1);
         hub.relayDomainMessage{value: DELIVERY_FEE}(message, anchor, new bytes32[](0));
@@ -415,7 +416,7 @@ contract NativeRoutingTest is DomainTestBase {
         MessageLib.DomainMessage memory message = _sendTo(uint64(L1), address(receiver), hex"");
         bytes32 anchor = _attestBatch(hub, spokeA, KEY);
         vm.deal(address(this), 1 ether);
-        vm.expectRevert(DomainHub.UnexpectedL1CallbackFee.selector);
+        vm.expectRevert(IDomainHub.UnexpectedL1CallbackFee.selector);
         hub.relayDomainMessage{value: 1}(message, anchor, new bytes32[](0));
         assertFalse(hub.relayedDomainMessages(A, _id(message)));
     }
@@ -426,7 +427,7 @@ contract NativeRoutingTest is DomainTestBase {
         // The minimum is sized on the forwarded ciphertext.
         uint256 minimum = hub.minDeliveryFee(message.data.length);
         vm.deal(address(this), 1 ether);
-        vm.expectRevert(DomainHub.DeliveryFeeTooLow.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
         hub.relayDomainMessage{value: minimum - 1}(message, anchor, new bytes32[](0));
         assertFalse(hub.relayedDomainMessages(A, _id(message)), "an underpaid relay consumes nothing");
         assertTrue(hub.relayDomainMessage{value: minimum}(message, anchor, new bytes32[](0)));
@@ -438,7 +439,11 @@ contract NativeRoutingTest is DomainTestBase {
         // B has left its registration unattested for more periods than it allows.
         vm.roll(block.number + uint256(MAX_UNATTESTED_PERIODS) * CHECKPOINT_INTERVAL);
         vm.deal(address(this), 1 ether);
-        vm.expectRevert(InputQueue.TooManyUnattestedPeriods.selector);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainHub.TooManyUnattestedPeriods.selector, uint64(52), uint64(1), MAX_UNATTESTED_PERIODS
+            )
+        );
         hub.relayDomainMessage{value: DELIVERY_FEE}(message, anchor, new bytes32[](0));
         assertFalse(hub.relayedDomainMessages(A, _id(message)), "a refused relay consumes nothing");
 
@@ -473,7 +478,7 @@ contract NativeRoutingTest is DomainTestBase {
         assertEq(spokeB.nextL1Nonce(), 3);
         assertEq(receiver.payload(), hex"02");
         vm.prank(spokeB.SYSTEM_RELAYER());
-        vm.expectRevert(DomainSpoke.OutOfOrderNonce.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.OutOfOrderNonce.selector, 3));
         spokeB.relayL1Message(skipped.sourceChainId, skipped.from, skipped.to, skipped.data, skipped.nonce);
     }
 
@@ -518,7 +523,7 @@ contract NativeRoutingTest is DomainTestBase {
         spokeB.retryL1Message(failed);
         assertEq(receiver.calls(), 2);
         assertEq(receiver.payload(), hex"01");
-        vm.expectRevert(DomainHub.MessageAlreadyRelayed.selector);
+        vm.expectRevert(IDomainHub.MessageAlreadyRelayed.selector);
         hub.relayDomainMessage(first, _id(first), new bytes32[](0));
     }
 
@@ -533,7 +538,7 @@ contract NativeRoutingTest is DomainTestBase {
         if (field == 2) envelope.data = hex"abcd";
         if (field == 3) envelope.nonce++;
         if (field == 4) envelope.sourceChainId = C;
-        vm.expectRevert(DomainSpoke.NotFailedMessage.selector);
+        vm.expectRevert(IDomainSpoke.NotFailedMessage.selector);
         spokeB.retryL1Message(envelope);
         assertTrue(spokeB.failedL1Messages(originalHash));
     }
@@ -552,7 +557,7 @@ contract NativeRoutingTest is DomainTestBase {
     function test_directAndPublicL1SendCannotForgeDomainOrigin() public {
         vm.expectRevert("Receiver: not spoke");
         receiver.onDomainMessage(A, alice, hex"");
-        vm.expectRevert(DomainSpoke.NotSystemRelayer.selector);
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, address(this)));
         spokeB.relayL1Message(A, alice, address(receiver), hex"", 0);
         // Even the same sender address on L1 cannot claim source domain A.
         vm.prank(alice);
@@ -592,7 +597,7 @@ contract NativeRoutingTest is DomainTestBase {
 
     function test_destinationRejectsLocalSource() public {
         vm.prank(spokeB.SYSTEM_RELAYER());
-        vm.expectRevert(DomainSpoke.InvalidSource.selector);
+        vm.expectRevert(IDomainSpoke.SameDomain.selector);
         spokeB.relayL1Message(B, alice, address(receiver), hex"", 0);
         assertEq(spokeB.nextL1Nonce(), 0);
     }
@@ -602,6 +607,9 @@ contract NativeRoutingTest is DomainTestBase {
         MessageLib.DomainMessage memory message = _send(futureReceiver, hex"");
         MessageLib.Message memory envelope = _route(message);
         _deliver(envelope);
+        assertTrue(spokeB.failedL1Messages(MessageLib.hashMessage(envelope)));
+        vm.expectRevert(IDomainSpoke.RetryFailed.selector);
+        spokeB.retryL1Message(envelope);
         assertTrue(spokeB.failedL1Messages(MessageLib.hashMessage(envelope)));
         CrossDomainReceiver template = new CrossDomainReceiver(address(spokeB), A, alice);
         vm.etch(futureReceiver, address(template).code);
@@ -619,10 +627,10 @@ contract NativeRoutingTest is DomainTestBase {
         bytes32 anchor = _attestBatch(hub, spokeA, KEY);
         MessageLib.DomainMessage memory tampered = abi.decode(abi.encode(message), (MessageLib.DomainMessage));
         tampered.data = hex"04deadbeef";
-        vm.expectRevert(DomainHub.InvalidProof.selector);
+        vm.expectRevert(IDomainHub.InvalidProof.selector);
         hub.relayDomainMessage(tampered, anchor, new bytes32[](0));
         _relay(message, anchor, new bytes32[](0));
-        vm.expectRevert(DomainHub.MessageAlreadyRelayed.selector);
+        vm.expectRevert(IDomainHub.MessageAlreadyRelayed.selector);
         hub.relayDomainMessage(message, anchor, new bytes32[](0));
         assertEq(hub.l1MessageCounts(B), 1);
     }
@@ -664,28 +672,19 @@ contract NativeRoutingTest is DomainTestBase {
             salt: bytes32(0),
             data: hex"c0ffee"
         });
-        _rejectAttested(forged, DomainHub.ZeroTarget.selector);
+        _rejectAttested(forged, IDomainHub.ZeroTarget.selector);
 
         forged.destinationChainId = B;
         forged.to = address(receiver);
-        _rejectAttested(forged, DomainHub.EncryptedMessageWithTarget.selector);
+        _rejectAttested(forged, IDomainHub.EncryptedMessageWithTarget.selector);
 
         forged.to = address(0);
         forged.from = alice;
-        _rejectAttested(forged, DomainHub.EncryptedMessageWithSender.selector);
+        _rejectAttested(forged, IDomainHub.EncryptedMessageWithSender.selector);
 
         forged.from = address(0);
         forged.salt = TEST_SALT;
-        _rejectAttested(forged, DomainHub.EncryptedMessageWithSalt.selector);
+        _rejectAttested(forged, IDomainHub.EncryptedMessageWithSalt.selector);
         assertEq(hub.l1MessageCounts(B), 0);
-
-        // C sealed nothing for A, which has no encryption public key.
-        forged.salt = bytes32(0);
-        forged.sourceChainId = C;
-        forged.destinationChainId = A;
-        _post(hub, C, _id(forged));
-        vm.expectRevert(DomainHub.NoEncryptionPubKey.selector);
-        hub.relayDomainMessage{value: DELIVERY_FEE}(forged, _id(forged), new bytes32[](0));
-        assertFalse(hub.relayedDomainMessages(C, _id(forged)));
     }
 }

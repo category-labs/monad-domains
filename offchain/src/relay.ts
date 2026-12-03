@@ -18,6 +18,23 @@ export const HUB_RELAY_ABI = parseAbi([
   "function failedDomainMessages(uint64 sourceChainId, bytes32 messageHash) view returns (bool)",
   "function minDeliveryFee(uint256 dataLength) pure returns (uint256)",
   "function DOMAIN_GAS_PRICE() view returns (uint256)",
+  "error SameDomain()",
+  "error DomainNotRegistered(uint64 domainChainId)",
+  "error ZeroTarget()",
+  "error EncryptedMessageWithSender()",
+  "error EncryptedMessageWithTarget()",
+  "error EncryptedMessageWithSalt()",
+  "error MessageAlreadyRelayed()",
+  "error UnknownAnchor()",
+  "error InvalidProof()",
+  "error UnexpectedL1CallbackFee()",
+  "error NoEncryptionPubKey(uint64 domainChainId)",
+  "error DeliveryFeeTooLow(uint256 minFee)",
+  "error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit)",
+  "error DomainBlockSizeLimitExceeded(uint256 words, uint256 limit)",
+  "error InputQueueFull(uint256 wordsNeeded, uint256 wordsAvailable)",
+  "error TooManyUnattestedPeriods(uint64 period, uint64 firstPeriod, uint8 maxUnattestedPeriods)",
+  "error SafeCastOverflowedUintDowncast(uint8 bits, uint256 value)",
 ]);
 
 export interface RelayConfig {

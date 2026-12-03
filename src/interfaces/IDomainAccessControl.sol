@@ -24,6 +24,22 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     event AccessPolicySet(address indexed target, address indexed policy);
     event LogReaderSet(address indexed target, address indexed reader, bool allowed);
 
+    /// @notice `caller` may not make this call.
+    error Unauthorized(address caller);
+    /// @notice A required address is zero.
+    error ZeroAddress();
+    /// @notice The access policy address has no code.
+    error PolicyHasNoCode();
+    /// @notice An access policy cannot point to the spoke.
+    error InvalidSelfPolicy();
+    /// @notice The caller already has a policy owner.
+    error AlreadyRegistered();
+    /// @notice The constructor registered `registeredOwner`, which differs from the requested policy owner.
+    error PolicyOwnerMismatch(address registeredOwner);
+    /// @notice The contract creation failed, with `reason` as the constructor's revert data.
+    /// `reason` is empty when the creation failed without revert data or left no code.
+    error DeploymentFailed(bytes reason);
+
     /// @notice Deploy using CREATE and assign a nonzero owner of the new contract's access policy.
     /// @param initCode Creation bytecode including ABI-encoded constructor arguments.
     /// @param policyOwner Account authorized to name the contract's access policy.

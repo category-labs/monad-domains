@@ -12,6 +12,7 @@ import {DomainHub} from "../../src/DomainHub.sol";
 import {DomainSpoke} from "../../src/DomainSpoke.sol";
 import {TestERC20} from "../mocks/TestERC20.sol";
 import {DomainTestBase} from "../helpers/DomainTestBase.sol";
+import {IDomainHub} from "../../src/interfaces/IDomain.sol";
 
 /// @notice Full deposit and withdrawal flows through the hub, spoke, and bridge pair. The
 /// sole validator (quorum 1) attests domain -> L1 batches on the checkpoint schedule.
@@ -124,7 +125,7 @@ contract DepositEndToEndTest is DomainTestBase {
             sourceNonce: 0
         });
         message.salt = bytes32(0);
-        vm.expectRevert(DomainHub.InvalidProof.selector);
+        vm.expectRevert(IDomainHub.InvalidProof.selector);
         hub.relayDomainMessage(message, anchor, MerkleTreeLib.getProof(leaves, 0));
         message.salt = TEST_SALT;
         assertTrue(hub.relayDomainMessage(message, anchor, MerkleTreeLib.getProof(leaves, 0)));
