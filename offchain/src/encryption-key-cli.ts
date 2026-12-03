@@ -26,7 +26,7 @@ function main() {
       const files = generateEncryptionKeyFiles();
       writeFileSync(path, files.privateKeyPem, { mode: 0o600, flag: "wx" });
       console.log(`wrote ${path} (unencrypted PKCS#8 X25519 private key; keep it with the domain execution client)`);
-      console.log(`  client flag:  monad-domain --domain <chain id> <spoke address> ${path}`);
+      console.log(`  client flag:  monad-domain --domain <chain id> ${path}`);
       console.log(`  ENCRYPTION_PUB_KEY=${files.publicKey}`);
       break;
     }

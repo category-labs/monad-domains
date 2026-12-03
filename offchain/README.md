@@ -115,7 +115,7 @@ no salt: the ciphertext already hides its content, so `salt` is ignored for a do
 and only an L1 destination needs one. The hub forwards the envelope as an
 `EncryptedMessageRecorded` delivery carrying only the ciphertext, which the destination client
 opens into `(from, to, data)` before deriving the system transaction. A
-spoke learns another domain's key through `hub.sendEncryptionPubKey(domainChainId, spoke, keyChainId)`,
+spoke learns another domain's key through `hub.sendEncryptionPubKey(domainChainId, keyChainId)`,
 which anyone may call for the delivery fee: the hub records the key as an L1 message from itself
 and the spoke stores it only from such a delivery. Sending to a domain whose key the spoke does
 not hold reverts, so a domain registered without an encryption public key cannot receive domain messages.

@@ -8,7 +8,7 @@ import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProo
 import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
-import {IDomainHub} from "./interfaces/IDomain.sol";
+import {IDomainHub, DOMAIN_SPOKE} from "./interfaces/IDomain.sol";
 import {IDomainMessageReceiver} from "./interfaces/IDomainMessageReceiver.sol";
 import {MessageLib} from "./libraries/MessageLib.sol";
 import {InputQueue} from "./libraries/InputQueue.sol";
@@ -378,7 +378,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         _sendL1Message(domainChainId, SafeCast.toUint64(block.chainid), msg.sender, to, data, msg.value);
     }
 
-    function sendEncryptionPubKey(uint64 domainChainId, address spoke, uint64 keyChainId) external payable {
+    function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) external payable {
         bytes memory encryptionPubKey = _configs[keyChainId].encryptionPubKey;
         require(encryptionPubKey.length != 0, NoEncryptionPubKey(keyChainId));
         // The hub itself is the sender, which is how the spoke recognizes a key message.
@@ -386,7 +386,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             domainChainId,
             SafeCast.toUint64(block.chainid),
             address(this),
-            spoke,
+            DOMAIN_SPOKE,
             MessageLib.encodeEncryptionPubKey(keyChainId, bytes32(encryptionPubKey)),
             msg.value
         );
