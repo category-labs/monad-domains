@@ -5,6 +5,9 @@ import {IDomainAccessControl} from "./IDomainAccessControl.sol";
 import {IDomainMessageReceiver} from "./IDomainMessageReceiver.sol";
 import {MessageLib} from "../libraries/MessageLib.sol";
 
+// Address of the spoke on every domain: the domain execution client puts it in the genesis state.
+address constant DOMAIN_SPOKE = 0x000000000000000000446f6d61696E53706f6B65;
+
 /// @notice L1-side hub of the domain messaging layer: the single L1 contract every domain connects
 /// through. It registers domains, sequences their transactions, records L1 -> domain messages, and
 /// stores the block hashes and domain-origin message anchors each domain's validators attest.
@@ -338,13 +341,13 @@ interface IDomainHub {
     /// `minDeliveryFee(data.length)`.
     function sendL1Message(uint64 domainChainId, address to, bytes calldata data) external payable;
 
-    /// @notice Sends `keyChainId`'s registered encryption public key to `spoke` on
-    /// `domainChainId` as an L1 message from the hub itself, carrying
+    /// @notice Sends `keyChainId`'s registered encryption public key to the spoke of
+    /// `domainChainId`, at `DOMAIN_SPOKE`, as an L1 message from the hub itself, carrying
     /// `MessageLib.encodeEncryptionPubKey(keyChainId, key)`. Anyone may call it; `msg.value` is
     /// the delivery fee. The spoke accepts the key only from a delivery whose source is the L1
     /// and whose sender is the hub. MUST reject an unregistered `domainChainId` or
     /// `keyChainId`.
-    function sendEncryptionPubKey(uint64 domainChainId, address spoke, uint64 keyChainId) external payable;
+    function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) external payable;
 
     /// @notice Number of deliveries recorded for `domainChainId`, L1 messages and forwarded
     /// encrypted domain messages alike; equals the nonce the next one will be assigned.
@@ -372,7 +375,7 @@ interface IDomainHub {
     function blockGas(uint64 domainChainId) external view returns (uint64 blockNumber, uint192 gasSold);
 }
 
-/// @notice Domain-side spoke, deployed in each domain's state. Mirror image of the hub: it
+/// @notice Domain-side spoke, at `DOMAIN_SPOKE` in each domain's genesis state. Mirror image of the hub: it
 /// records domain-origin messages by nonce and receives the L1 -> domain messages the domain
 /// client delivers as system transactions. It also holds the access-control configuration the
 /// domain client and RPC enforce, and the encryption public keys of other domains the encryption

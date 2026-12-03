@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity ^0.8.24;
 
-import {IDomainHub, IDomainSpoke} from "../src/interfaces/IDomain.sol";
+import {IDomainHub, IDomainSpoke, DOMAIN_SPOKE} from "../src/interfaces/IDomain.sol";
 import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
 import {IDomainMessageReceiver} from "../src/interfaces/IDomainMessageReceiver.sol";
 import {MessageLib} from "../src/libraries/MessageLib.sol";
@@ -264,14 +264,14 @@ contract DomainMessagingTest is DomainTestBase {
         _registerDomain(hub, 8888, K1);
         bytes memory data = MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888)));
         MessageLib.Message memory message =
-            MessageLib.Message(uint64(block.chainid), address(hub), address(spoke), data, 0);
+            MessageLib.Message(uint64(block.chainid), address(hub), DOMAIN_SPOKE, data, 0);
 
         vm.expectEmit(address(hub));
         emit IDomainHub.L1MessageRecorded(
             CHAIN_ID,
             uint64(block.chainid),
             address(hub),
-            address(spoke),
+            DOMAIN_SPOKE,
             data,
             0,
             DELIVERY_FEE,
@@ -279,7 +279,7 @@ contract DomainMessagingTest is DomainTestBase {
         );
         vm.deal(stranger, 1 ether);
         vm.prank(stranger); // anyone may push a key, paying its delivery
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, address(spoke), 8888);
+        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, 8888);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
         assertEq(hub.accruedFees(CHAIN_ID), DELIVERY_FEE);
     }
@@ -287,15 +287,15 @@ contract DomainMessagingTest is DomainTestBase {
     function test_sendEncryptionPubKey_rejectsUnregisteredDomainMissingKeyAndLowFee() public {
         _registerDomain(hub, 8888, K1);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(9999, address(spoke), 8888);
+        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(9999, 8888);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.NoEncryptionPubKey.selector, uint64(9999)));
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, address(spoke), 9999); // not registered
+        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, 9999); // not registered
         uint256 minimum =
             hub.minDeliveryFee(MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888))).length);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
-        hub.sendEncryptionPubKey{value: minimum - 1}(CHAIN_ID, address(spoke), 8888);
+        hub.sendEncryptionPubKey{value: minimum - 1}(CHAIN_ID, 8888);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 0);
-        hub.sendEncryptionPubKey{value: minimum}(CHAIN_ID, address(spoke), 8888);
+        hub.sendEncryptionPubKey{value: minimum}(CHAIN_ID, 8888);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
     }
 
@@ -807,7 +807,7 @@ contract DomainMessagingTest is DomainTestBase {
         vm.startPrank(alice);
         hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
         hub.sendL1Message{value: 0.05 ether}(4444, bob, hex"01");
-        hub.sendEncryptionPubKey{value: 0.02 ether}(4444, address(spoke), 8888);
+        hub.sendEncryptionPubKey{value: 0.02 ether}(4444, 8888);
         vm.stopPrank();
         assertEq(hub.accruedFees(4444), 0.17 ether);
 
