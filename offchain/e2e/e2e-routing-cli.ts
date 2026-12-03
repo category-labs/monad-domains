@@ -241,11 +241,11 @@ async function main() {
       address: hub,
       abi: hubArt.abi,
       functionName: "sendEncryptionPubKey",
-      args: [DOMAIN_A, spokeA, DOMAIN_B],
+      args: [DOMAIN_A, DOMAIN_B],
       gas: 300_000n,
       value: deliveryFee,
     }),
-    "hub.sendEncryptionPubKey(A, spokeA, B)",
+    "hub.sendEncryptionPubKey(A, B)",
   );
   await retry(
     "spoke A's copy of B's key",
