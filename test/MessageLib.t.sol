@@ -10,6 +10,7 @@ import {MessageLib} from "../src/libraries/MessageLib.sol";
 contract MessageLibTest is Test {
     /// @dev The hub `script/GenVectors.s.sol` deploys on chain 31337.
     address internal constant VECTOR_HUB = 0xf13D09eD3cbdD1C930d4de74808de1f33B6b3D4f;
+    bytes32 internal constant MESSAGE_VECTOR = 0x08548102bde9d5f0068f47810b25ee91564645862dab30a200368a75a2396bd1;
     bytes32 internal constant L1_BOUND_VECTOR = 0xa0e7d092669d8549053b94ad7d773382718f697c90b97d1518cf69062af286b2;
     bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x0006269e652eae44fcce4ec4b8c40d704df704e015584ce0749d3fe1eac3c4ef;
     bytes32 internal constant ENCRYPTION_PUB_KEY_VECTOR =
@@ -19,12 +20,17 @@ contract MessageLibTest is Test {
     function test_hashMessage_matchesConformanceVector() public pure {
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: 1,
+            destinationChainId: 7777,
             from: address(0x1000),
             to: address(0x2000),
             data: MessageLib.encodeTransfer(address(0x3000), address(0x4000), 1e18),
             nonce: 0
         });
-        assertEq(MessageLib.hashMessage(message), 0x5f9026553b479ab6c7f6634745aafb4b320183912787adc801e2b85d4ccdefc2);
+        assertEq(MessageLib.hashMessage(message), MESSAGE_VECTOR);
+
+        // The same message to another domain is another message.
+        message.destinationChainId = 8888;
+        assertNotEq(MessageLib.hashMessage(message), MESSAGE_VECTOR);
     }
 
     function test_hashDomainMessage_matchesConformanceVector() public pure {

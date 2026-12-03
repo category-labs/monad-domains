@@ -97,6 +97,7 @@ contract BridgeHandler is DomainTestBase {
         // nonce counter; the require cross-checks that mirror against the hub).
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
             from: address(L1_BRIDGE),
             to: address(DOMAIN_BRIDGE),
             data: MessageLib.encodeTransfer(recipient, address(TOKEN), amount),

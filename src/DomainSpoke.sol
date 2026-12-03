@@ -152,7 +152,7 @@ contract DomainSpoke is IDomainSpoke {
         uint256 nextNonce = nextL1Nonce;
         if (nonce < nextNonce) revert OutOfOrderNonce(nextNonce);
         nextL1Nonce = nonce + 1;
-        MessageLib.Message memory message = MessageLib.Message(sourceChainId, from, to, data, nonce);
+        MessageLib.Message memory message = MessageLib.Message(sourceChainId, DOMAIN_CHAIN_ID, from, to, data, nonce);
         bytes32 messageHash = MessageLib.hashMessage(message);
         bool success = to.code.length != 0 && _callReceiver(message, DELIVERY_GAS_RESERVE);
         if (!success) failedL1Messages[messageHash] = true;

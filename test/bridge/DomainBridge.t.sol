@@ -38,8 +38,9 @@ contract DomainBridgeTest is DomainTestBase {
     {
         uint256 nonce = spoke.nextL1Nonce();
         bytes memory data = MessageLib.encodeTransfer(recipient, l1Token, amount);
-        messageHash =
-            MessageLib.hashMessage(MessageLib.Message(uint64(block.chainid), from, address(bridge), data, nonce));
+        messageHash = MessageLib.hashMessage(
+            MessageLib.Message(uint64(block.chainid), CHAIN_ID, from, address(bridge), data, nonce)
+        );
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(uint64(block.chainid), from, address(bridge), data, nonce);
     }
@@ -165,6 +166,7 @@ contract DomainBridgeTest is DomainTestBase {
         spoke.retryL1Message(
             MessageLib.Message(
                 uint64(block.chainid),
+                CHAIN_ID,
                 L1_BRIDGE,
                 address(bridge),
                 MessageLib.encodeTransfer(bob, L1_TOKEN, 100 ether),
