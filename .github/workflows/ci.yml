@@ -25,6 +25,13 @@ jobs:
       - name: Check formatting
         run: forge fmt --check
 
+      - name: Require named struct fields
+        # Forge skips this rule in its configured test and script directories.
+        env:
+          FOUNDRY_TEST: /dev/null
+          FOUNDRY_SCRIPT: /dev/null
+        run: forge lint src test script --only-lint named-struct-fields --deny notes
+
       - name: Build
         run: forge build --sizes
 

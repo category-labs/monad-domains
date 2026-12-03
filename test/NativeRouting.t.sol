@@ -134,7 +134,7 @@ contract NativeRoutingTest is DomainTestBase {
         (bool opened, address from, address to, bytes memory data) =
             _openMessage(ciphertext, source, destination, sourceNonce, bytes32(hub.encryptionPubKeys(destination)));
         assertTrue(opened, "the destination client must open the forwarded ciphertext");
-        return MessageLib.Message(source, from, to, data, nonce);
+        return MessageLib.Message({sourceChainId: source, from: from, to: to, data: data, nonce: nonce});
     }
 
     /// @dev Attests everything spoke A recorded since the last attestation as one batch and

@@ -166,13 +166,13 @@ contract DomainBridgeTest is DomainTestBase {
 
         vm.etch(initialPolicy, policyCode);
         spoke.retryL1Message(
-            MessageLib.Message(
-                uint64(block.chainid),
-                L1_BRIDGE,
-                address(bridge),
-                MessageLib.encodeTransfer(bob, L1_TOKEN, 100 ether),
-                0
-            )
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                from: L1_BRIDGE,
+                to: address(bridge),
+                data: MessageLib.encodeTransfer(bob, L1_TOKEN, 100 ether),
+                nonce: 0
+            })
         );
         assertFalse(spoke.failedL1Messages(messageHash));
         BridgedERC20 token = bridge.bridgedTokens(L1_TOKEN);
