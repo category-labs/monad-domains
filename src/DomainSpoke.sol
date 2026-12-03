@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity ^0.8.24;
 
+import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 import {IDomainSpoke} from "./interfaces/IDomain.sol";
 import {IDomainMessageReceiver} from "./interfaces/IDomainMessageReceiver.sol";
 import {IDomainEncryption, DOMAIN_ENCRYPTION_PRECOMPILE} from "./interfaces/IDomainEncryption.sol";
@@ -134,24 +135,14 @@ contract DomainSpoke is IDomainSpoke {
     }
 
     /// @notice Ask the policy named for `context`; no policy means allow.
-    /// @dev This function has the policy's selector and arguments, so the spoke sends its own
-    /// calldata on unchanged instead of encoding it again; the arguments are still checked
-    /// before the body runs. Anything but a canonical ABI `true` denies, so a policy that
-    /// reverts, runs out of gas or returns something else fails closed. Only one word of the
-    /// answer is copied back.
-    function canCall(address, address context, bytes calldata) external view returns (bool) {
+    /// @dev The policy has the same selector and receives the original calldata, including any
+    /// trailing bytes. Only a successful call returning exactly one ABI-encoded `true` allows access.
+    function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
         address policy = accessPolicies[context];
         if (policy == address(0)) return true;
-        bool ok;
-        uint256 verdict;
-        assembly ("memory-safe") {
-            let query := mload(0x40)
-            calldatacopy(query, 0, calldatasize())
-            ok := staticcall(gas(), policy, query, calldatasize(), 0, 32)
-            ok := and(ok, eq(returndatasize(), 32))
-            verdict := mload(0)
-        }
-        return ok && verdict == 1;
+        (caller, data); // Keep the public parameter names. Both values are already in msg.data.
+        (bool ok, bytes32 verdict,) = LowLevelCall.staticcallReturn64Bytes(policy, msg.data);
+        return ok && LowLevelCall.returnDataSize() == 32 && uint256(verdict) == 1;
     }
 
     // ---------------------------------------------------------------------
