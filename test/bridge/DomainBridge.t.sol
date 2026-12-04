@@ -6,10 +6,11 @@ import {DomainBridge} from "../../src/bridge/DomainBridge.sol";
 import {MessageLib} from "../../src/libraries/MessageLib.sol";
 import {DomainSpoke} from "../../src/DomainSpoke.sol";
 import {DomainTestBase} from "../helpers/DomainTestBase.sol";
+import {MockDomainEncryption} from "../mocks/MockDomainEncryption.sol";
+import {DOMAIN_ENCRYPTION_PRECOMPILE} from "../../src/interfaces/IDomainEncryption.sol";
 import {DomainAccessRules} from "../../src/access/DomainAccessRules.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
-import {IDomainSpoke} from "../../src/interfaces/IDomain.sol";
 import {IDomainAccessControl} from "../../src/interfaces/IDomainAccessControl.sol";
 
 /// forge-config: default.isolate = false
@@ -20,6 +21,7 @@ contract DomainBridgeTest is DomainTestBase {
 
     DomainSpoke internal spoke;
     DomainBridge internal bridge;
+    MockDomainEncryption internal precompile;
     address internal policyOwner = makeAddr("policyOwner");
     address internal initialPolicy;
 
@@ -29,6 +31,7 @@ contract DomainBridgeTest is DomainTestBase {
         spoke = new DomainSpoke(CHAIN_ID, block.chainid, address(0x1234));
         initialPolicy = address(new DomainAccessRules(spoke));
         bridge = new DomainBridge(spoke, L1_BRIDGE, policyOwner, initialPolicy);
+        precompile = _installEncryptionPrecompile();
     }
 
     /// @dev Delivers a deposit message through the spoke at its next expected nonce.
@@ -262,7 +265,7 @@ contract DomainBridgeTest is DomainTestBase {
                 from: address(bridge),
                 to: L1_BRIDGE,
                 data: MessageLib.encodeTransfer(bob, L1_TOKEN, 40 ether),
-                salt: TEST_SALT,
+                salt: precompile.saltAt(0),
                 sourceNonce: 0
             }),
             block.chainid,
@@ -272,7 +275,7 @@ contract DomainBridgeTest is DomainTestBase {
         vm.expectEmit(address(bridge));
         emit DomainBridge.WithdrawalInitiated(bob, bob, L1_TOKEN, 40 ether, expectedHash);
         vm.prank(bob);
-        bridge.bridgeToL1(bob, L1_TOKEN, 40 ether, TEST_SALT);
+        bridge.bridgeToL1(bob, L1_TOKEN, 40 ether);
 
         assertEq(token.balanceOf(bob), 60 ether);
         assertEq(token.totalSupply(), 60 ether);
@@ -283,14 +286,16 @@ contract DomainBridgeTest is DomainTestBase {
     function test_bridgeToL1_rejectsUnknownToken() public {
         vm.prank(bob);
         vm.expectRevert(DomainBridge.UnknownToken.selector);
-        bridge.bridgeToL1(bob, makeAddr("neverBridged"), 1 ether, TEST_SALT);
+        bridge.bridgeToL1(bob, makeAddr("neverBridged"), 1 ether);
     }
 
-    function test_bridgeToL1_zeroSaltDoesNotBurn() public {
+    function test_bridgeToL1_failedSendDoesNotBurn() public {
         BridgedERC20 token = _depositedToken();
+        // Without the encryption precompile the spoke cannot salt the message.
+        vm.etch(DOMAIN_ENCRYPTION_PRECOMPILE, "");
         vm.prank(bob);
-        vm.expectRevert(IDomainSpoke.ZeroSalt.selector);
-        bridge.bridgeToL1(bob, L1_TOKEN, 40 ether, bytes32(0));
+        vm.expectRevert();
+        bridge.bridgeToL1(bob, L1_TOKEN, 40 ether);
         assertEq(token.balanceOf(bob), 100 ether);
         assertEq(token.totalSupply(), 100 ether);
         assertEq(spoke.domainMessageCount(), 0);
@@ -300,20 +305,20 @@ contract DomainBridgeTest is DomainTestBase {
         _depositedToken();
         vm.prank(bob);
         vm.expectRevert(DomainBridge.ZeroRecipient.selector);
-        bridge.bridgeToL1(address(0), L1_TOKEN, 1 ether, TEST_SALT);
+        bridge.bridgeToL1(address(0), L1_TOKEN, 1 ether);
     }
 
     function test_bridgeToL1_rejectsZeroAmount() public {
         _depositedToken();
         vm.prank(bob);
         vm.expectRevert(DomainBridge.ZeroAmount.selector);
-        bridge.bridgeToL1(bob, L1_TOKEN, 0, TEST_SALT);
+        bridge.bridgeToL1(bob, L1_TOKEN, 0);
     }
 
     function test_bridgeToL1_rejectsInsufficientBalance() public {
         _depositedToken();
         vm.prank(bob);
         vm.expectRevert(); // ERC20InsufficientBalance
-        bridge.bridgeToL1(bob, L1_TOKEN, 101 ether, TEST_SALT);
+        bridge.bridgeToL1(bob, L1_TOKEN, 101 ether);
     }
 }

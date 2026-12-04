@@ -30,7 +30,7 @@ import {
   proveMessage,
   type L1DeliveryStatus,
 } from "../src/prover.js";
-import { generateMessageSalt, type MessageContext } from "../src/message.js";
+import type { MessageContext } from "../src/message.js";
 
 /**
  * End-to-end exercise of the domain token bridge against a live L1-sequencing
@@ -495,7 +495,7 @@ async function main() {
     data: encodeFunctionData({
       abi: domainBridgeArt.abi,
       functionName: "bridgeToL1",
-      args: [CAROL, token, WITHDRAWAL, generateMessageSalt()],
+      args: [CAROL, token, WITHDRAWAL],
     }),
     gas: 500_000n,
     nonce: await domain.getTransactionCount({ address: bob.address }),

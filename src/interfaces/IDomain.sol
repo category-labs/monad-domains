@@ -410,8 +410,6 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     error WrappedError(address target, bytes4 selector, bytes reason, bytes details);
     /// @notice Remaining gas before calling the target is below `DELIVERY_GAS_RESERVE`.
     error InsufficientDeliveryGas();
-    /// @notice `sendDomainMessage` was given a zero salt for a message to the L1.
-    error ZeroSalt();
     /// @notice This spoke holds no encryption public key for `domainChainId`.
     error NoEncryptionPubKey(uint64 domainChainId);
     /// @notice The encryption precompile's result is no longer than the plaintext, so it is not a
@@ -472,16 +470,13 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
 
     /// @notice Sends a message to the L1 or another domain; this spoke assigns the source
     /// identity and nonce. An L1 destination records an envelope naming the sender, `to` and
-    /// `data`, executed as a callback there. A domain destination records a sealed envelope: the
-    /// spoke seals `encodePlaintext(msg.sender, to, data)` through the encryption precompile,
-    /// bound to this domain, the destination and the nonce, and the envelope carries only the
-    /// ciphertext. MUST reject the local domain, a zero target, a domain destination whose
-    /// encryption public key this spoke does not hold, and a precompile result no longer than the
-    /// plaintext.
-    /// @param salt Fresh cryptographically random bytes, kept private until relay. MUST be
-    /// nonzero for an L1 destination. Ignored for a domain destination, whose envelope carries
-    /// a zero salt because the ciphertext already hides its content.
-    function sendDomainMessage(uint64 destinationChainId, address to, bytes calldata data, bytes32 salt)
+    /// `data`, executed as a callback there, with a salt from the encryption precompile. A domain
+    /// destination records a sealed envelope: the spoke seals `encodePlaintext(msg.sender, to,
+    /// data)` through the encryption precompile, bound to this domain, the destination and the
+    /// nonce, and the envelope carries only the ciphertext, with a zero salt. MUST reject the
+    /// local domain, a zero target, a domain destination whose encryption public key this spoke
+    /// does not hold, and a precompile result no longer than the plaintext.
+    function sendDomainMessage(uint64 destinationChainId, address to, bytes calldata data)
         external
         returns (bytes32 messageId);
 

@@ -21,4 +21,12 @@ interface IDomainEncryption {
     function sealMessage(uint64 destinationChainId, uint256 sequenceNumber, bytes calldata plaintext)
         external
         returns (bytes memory ciphertext);
+
+    /// @notice Returns the salt of a message to the L1, which keeps the message's ID from
+    /// confirming a guess of its sender, target and payload.
+    /// @dev MUST be derived from the domain's secret seed, differently on every call, so nobody
+    /// without the seed can predict a salt. MUST revert for any caller but the spoke, so no
+    /// other contract learns a salt, and MUST NOT be reachable through DELEGATECALL, CALLCODE or
+    /// STATICCALL, or with value.
+    function salt() external returns (bytes32);
 }

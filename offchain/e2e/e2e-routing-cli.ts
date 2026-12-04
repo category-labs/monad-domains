@@ -10,7 +10,6 @@ import {
   type Hex,
   type PublicClient,
   zeroAddress,
-  zeroHash,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { retry } from "./retry.js";
@@ -276,8 +275,8 @@ async function main() {
       data: encodeFunctionData({
         abi: spokeArt.abi,
         functionName: "sendDomainMessage",
-        args: [DOMAIN_B, plaintext.to, plaintext.data, zeroHash],
-      }), // a domain destination takes no salt
+        args: [DOMAIN_B, plaintext.to, plaintext.data],
+      }),
       gas: 500_000n,
       nonce: await domainA.getTransactionCount({ address: alice.address }),
     });
