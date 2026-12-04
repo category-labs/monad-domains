@@ -41,6 +41,27 @@ library MessageLib {
         );
     }
 
+    /// @notice `hashDomainMessage` of an envelope in calldata, without copying the struct to memory.
+    function hashDomainMessageCalldata(DomainMessage calldata message, uint256 l1ChainId, address hub)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return keccak256(
+            abi.encode(
+                l1ChainId,
+                hub,
+                message.sourceChainId,
+                message.destinationChainId,
+                message.from,
+                message.to,
+                message.sourceNonce,
+                message.salt,
+                keccak256(message.data)
+            )
+        );
+    }
+
     /// @notice What a domain-bound envelope seals: the authenticated sender, the target and its
     /// payload.
     function encodePlaintext(address from, address to, bytes memory data) internal pure returns (bytes memory) {
@@ -61,9 +82,17 @@ library MessageLib {
 
     /// @notice Delivery hash binds the authenticated origin, target, payload and queue nonce.
     function hashMessage(Message memory message) internal pure returns (bytes32) {
-        return keccak256(
-            abi.encodePacked(message.sourceChainId, message.from, message.to, keccak256(message.data), message.nonce)
-        );
+        return hashMessage(message.sourceChainId, message.from, message.to, keccak256(message.data), message.nonce);
+    }
+
+    /// @notice `hashMessage` from the envelope's fields and its data's hash, so a caller need not
+    /// build a `Message`.
+    function hashMessage(uint64 sourceChainId, address from, address to, bytes32 dataHash, uint256 nonce)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encodePacked(sourceChainId, from, to, dataHash, nonce));
     }
 
     /// @notice Encodes the token bridge payload placed in `Message.data`. The recipient

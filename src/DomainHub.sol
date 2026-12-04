@@ -301,7 +301,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             if (message.to != address(0)) revert EncryptedMessageWithTarget();
             if (message.salt != bytes32(0)) revert EncryptedMessageWithSalt();
         }
-        bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(this));
+        bytes32 messageHash = MessageLib.hashDomainMessageCalldata(message, block.chainid, address(this));
         if (relayedDomainMessages[message.sourceChainId][messageHash]) revert MessageAlreadyRelayed();
         if (!domainAnchors[message.sourceChainId][anchor]) revert UnknownAnchor();
         if (!MerkleProof.verifyCalldata(proof, anchor, messageHash)) revert InvalidProof();
@@ -328,7 +328,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function retryDomainMessage(MessageLib.DomainMessage calldata message) external {
         if (message.destinationChainId != block.chainid) revert RetryOnDestinationDomain();
-        bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(this));
+        bytes32 messageHash = MessageLib.hashDomainMessageCalldata(message, block.chainid, address(this));
         if (!failedDomainMessages[message.sourceChainId][messageHash]) revert NotFailedMessage();
         delete failedDomainMessages[message.sourceChainId][messageHash];
         bool success = LowLevelCall.callNoReturn(
@@ -420,7 +420,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             abi.encodePacked(sourceChainId, from, to, uint64(nonce), data)
         );
         accruedFees[domainChainId] += fee;
-        bytes32 messageHash = MessageLib.hashMessage(MessageLib.Message(sourceChainId, from, to, data, nonce));
+        bytes32 messageHash = MessageLib.hashMessage(sourceChainId, from, to, keccak256(data), nonce);
         emit L1MessageRecorded(domainChainId, sourceChainId, from, to, data, nonce, fee, messageHash);
     }
 
