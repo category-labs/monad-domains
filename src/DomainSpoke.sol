@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
 import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 import {IDomainSpoke} from "./interfaces/IDomain.sol";
@@ -56,19 +56,19 @@ contract DomainSpoke is IDomainSpoke {
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = policyOwners[target];
-        if (policyOwner == address(0) || msg.sender != policyOwner) revert Unauthorized(msg.sender);
+        require(policyOwner != address(0) && msg.sender == policyOwner, Unauthorized(msg.sender));
         _;
     }
 
     modifier onlySystem() {
-        if (msg.sender != SYSTEM_RELAYER) revert Unauthorized(msg.sender);
+        require(msg.sender == SYSTEM_RELAYER, Unauthorized(msg.sender));
         _;
     }
 
     constructor(uint64 domainChainId, uint256 l1ChainId, address hub) {
-        if (hub == address(0)) revert ZeroHub();
-        if (domainChainId == l1ChainId) revert DomainIsL1();
-        if (l1ChainId > type(uint64).max) revert L1ChainIdTooLarge();
+        require(hub != address(0), ZeroHub());
+        require(domainChainId != l1ChainId, DomainIsL1());
+        require(l1ChainId <= type(uint64).max, L1ChainIdTooLarge());
         DOMAIN_CHAIN_ID = domainChainId;
         L1_CHAIN_ID = uint64(l1ChainId);
         HUB = hub;
@@ -79,7 +79,7 @@ contract DomainSpoke is IDomainSpoke {
     // ---------------------------------------------------------------------
 
     function deployContract(bytes calldata initCode, address policyOwner) external returns (address deployed) {
-        if (policyOwner == address(0)) revert ZeroAddress();
+        require(policyOwner != address(0), ZeroAddress());
         bytes memory code = initCode;
         assembly ("memory-safe") {
             deployed := create(0, add(code, 32), mload(code))
@@ -88,16 +88,14 @@ contract DomainSpoke is IDomainSpoke {
         // succeeds leaves none.
         if (deployed == address(0) || deployed.code.length == 0) revert DeploymentFailed(LowLevelCall.returnData());
         address registeredOwner = policyOwners[deployed];
-        if (registeredOwner != address(0) && registeredOwner != policyOwner) {
-            revert PolicyOwnerMismatch(registeredOwner);
-        }
+        require(registeredOwner == address(0) || registeredOwner == policyOwner, PolicyOwnerMismatch(registeredOwner));
         if (registeredOwner == address(0)) policyOwners[deployed] = policyOwner;
         emit ContractDeployed(deployed, msg.sender, policyOwner);
     }
 
     function selfRegisterPolicy(address policyOwner, address initialPolicy) external {
-        if (policyOwner == address(0)) revert ZeroAddress();
-        if (policyOwners[msg.sender] != address(0)) revert AlreadyRegistered();
+        require(policyOwner != address(0), ZeroAddress());
+        require(policyOwners[msg.sender] == address(0), AlreadyRegistered());
         policyOwners[msg.sender] = policyOwner;
         emit ContractRegistered(msg.sender, policyOwner);
         _setAccessPolicy(msg.sender, initialPolicy);
@@ -112,8 +110,8 @@ contract DomainSpoke is IDomainSpoke {
     /// @param target Address whose call access is governed by the policy.
     /// @param policy Policy to install, or zero to admit every caller.
     function _setAccessPolicy(address target, address policy) internal {
-        if (policy != address(0) && policy.code.length == 0) revert PolicyHasNoCode();
-        if (policy == address(this)) revert InvalidSelfPolicy();
+        require(policy == address(0) || policy.code.length != 0, PolicyHasNoCode());
+        require(policy != address(this), InvalidSelfPolicy());
         accessPolicies[target] = policy;
         emit AccessPolicySet(target, policy);
     }
@@ -148,9 +146,9 @@ contract DomainSpoke is IDomainSpoke {
         external
         onlySystem
     {
-        if (sourceChainId == DOMAIN_CHAIN_ID) revert SameDomain();
+        require(sourceChainId != DOMAIN_CHAIN_ID, SameDomain());
         uint256 nextNonce = nextL1Nonce;
-        if (nonce < nextNonce) revert OutOfOrderNonce(nextNonce);
+        require(nonce >= nextNonce, OutOfOrderNonce(nextNonce));
         nextL1Nonce = nonce + 1;
         MessageLib.Message memory message = MessageLib.Message(sourceChainId, from, to, data, nonce);
         bytes32 messageHash = MessageLib.hashMessage(message);
@@ -161,10 +159,10 @@ contract DomainSpoke is IDomainSpoke {
 
     function retryL1Message(MessageLib.Message calldata message) external {
         bytes32 messageHash = MessageLib.hashMessage(message);
-        if (!failedL1Messages[messageHash]) revert NotFailedMessage();
+        require(failedL1Messages[messageHash], NotFailedMessage());
         delete failedL1Messages[messageHash];
         // No call is made, so there is no revert to wrap.
-        if (message.to.code.length == 0) revert RetryFailed();
+        require(message.to.code.length != 0, RetryFailed());
         // A retry runs on the caller's gas, so copying the revert data can only cost the caller.
         if (!_callReceiver(message, 0)) {
             revert WrappedError(
@@ -201,8 +199,8 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Stores an encryption public key the hub sent. Reached only through this spoke's own
     /// delivery of a message whose source is the L1 and whose sender is the hub.
     function onDomainMessage(uint64 sourceChainId, address from, bytes calldata data) external {
-        if (msg.sender != address(this)) revert Unauthorized(msg.sender);
-        if (sourceChainId != L1_CHAIN_ID || from != HUB) revert NotFromHub();
+        require(msg.sender == address(this), Unauthorized(msg.sender));
+        require(sourceChainId == L1_CHAIN_ID && from == HUB, NotFromHub());
         (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
         encryptionPubKeys[domainChainId] = encryptionPubKey;
         emit EncryptionPubKeySet(domainChainId, encryptionPubKey);
@@ -216,20 +214,20 @@ contract DomainSpoke is IDomainSpoke {
         external
         returns (bytes32 messageId)
     {
-        if (destinationChainId == DOMAIN_CHAIN_ID) revert SameDomain();
-        if (to == address(0)) revert ZeroAddress();
+        require(destinationChainId != DOMAIN_CHAIN_ID, SameDomain());
+        require(to != address(0), ZeroAddress());
         if (destinationChainId == L1_CHAIN_ID) {
-            if (salt == bytes32(0)) revert ZeroSalt();
+            require(salt != bytes32(0), ZeroSalt());
             return _recordDomainMessage(destinationChainId, msg.sender, to, data, salt);
         }
-        if (encryptionPubKeys[destinationChainId] == bytes32(0)) revert NoEncryptionPubKey(destinationChainId);
+        require(encryptionPubKeys[destinationChainId] != bytes32(0), NoEncryptionPubKey(destinationChainId));
         // The sender travels inside the sealed plaintext, so the envelope names nobody. The
         // ciphertext already hides the content, so the envelope carries no salt and `salt` is unused.
         bytes memory plaintext = MessageLib.encodePlaintext(msg.sender, to, data);
         bytes memory ciphertext = IDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE)
             .sealMessage(destinationChainId, domainMessageCount, plaintext);
         // A ciphertext is longer than what it seals: an empty or echoed result is not one.
-        if (ciphertext.length <= plaintext.length) revert InvalidCiphertext();
+        require(ciphertext.length > plaintext.length, InvalidCiphertext());
         messageId = _recordDomainMessage(destinationChainId, address(0), address(0), ciphertext, bytes32(0));
     }
 

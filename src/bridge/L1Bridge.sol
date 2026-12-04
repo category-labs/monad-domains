@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -55,8 +55,8 @@ contract L1Bridge is Ownable, IDomainMessageReceiver {
 
     /// @notice Sets the counterpart bridge. One-shot: cannot be changed once set.
     function registerDomainBridge(address bridge) external onlyOwner {
-        if (bridge == address(0)) revert ZeroBridge();
-        if (domainBridge != address(0)) revert BridgeAlreadyRegistered();
+        require(bridge != address(0), ZeroBridge());
+        require(domainBridge == address(0), BridgeAlreadyRegistered());
         domainBridge = bridge;
         emit DomainBridgeRegistered(bridge);
     }
@@ -74,17 +74,17 @@ contract L1Bridge is Ownable, IDomainMessageReceiver {
     /// delivery fee forwarded to the hub; it must buy enough gas for the mint.
     function bridgeToDomain(address recipient, address token, uint256 amount) external payable {
         address counterpart = domainBridge;
-        if (counterpart == address(0)) revert CounterpartNotRegistered();
-        if (!allowedTokens[token]) revert TokenNotAllowed();
-        if (recipient == address(0)) revert ZeroRecipient();
-        if (amount == 0) revert ZeroAmount();
+        require(counterpart != address(0), CounterpartNotRegistered());
+        require(allowedTokens[token], TokenNotAllowed());
+        require(recipient != address(0), ZeroRecipient());
+        require(amount != 0, ZeroAmount());
 
         // The locked amount must equal the messaged amount, or withdrawals would be
         // undercollateralized - reject fee-on-transfer tokens.
         IERC20 asset = IERC20(token);
         uint256 balanceBefore = asset.balanceOf(address(this));
         asset.safeTransferFrom(msg.sender, address(this), amount);
-        if (asset.balanceOf(address(this)) - balanceBefore != amount) revert FeeOnTransferTokenNotSupported();
+        require(asset.balanceOf(address(this)) - balanceBefore == amount, FeeOnTransferTokenNotSupported());
 
         HUB.sendL1Message{value: msg.value}(
             DOMAIN_CHAIN_ID, counterpart, MessageLib.encodeTransfer(recipient, token, amount)
@@ -98,11 +98,11 @@ contract L1Bridge is Ownable, IDomainMessageReceiver {
     /// reverts on failure, so a relay with too little gas can never consume the withdrawal
     /// without releasing the tokens.
     function onDomainMessage(uint64 domainChainId, address from, bytes calldata data) external {
-        if (msg.sender != address(HUB)) revert NotHub();
-        if (domainChainId != DOMAIN_CHAIN_ID) revert WrongDomain();
+        require(msg.sender == address(HUB), NotHub());
+        require(domainChainId == DOMAIN_CHAIN_ID, WrongDomain());
         address counterpart = domainBridge;
-        if (counterpart == address(0)) revert CounterpartNotRegistered();
-        if (from != counterpart) revert NotDomainBridge();
+        require(counterpart != address(0), CounterpartNotRegistered());
+        require(from == counterpart, NotDomainBridge());
 
         (address recipient, address token, uint256 amount) = MessageLib.decodeTransfer(data);
         IERC20(token).safeTransfer(recipient, amount);

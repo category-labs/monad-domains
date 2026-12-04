@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IDomainAccessControl} from "../interfaces/IDomainAccessControl.sol";
@@ -15,7 +15,7 @@ contract BridgedERC20 is ERC20 {
     uint8 internal immutable _TOKEN_DECIMALS;
 
     modifier onlyBridge() {
-        if (msg.sender != BRIDGE) revert NotBridge();
+        require(msg.sender == BRIDGE, NotBridge());
         _;
     }
 

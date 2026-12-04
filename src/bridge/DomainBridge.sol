@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {IDomainSpoke} from "../interfaces/IDomain.sol";
@@ -45,11 +45,11 @@ contract DomainBridge is IDomainMessageReceiver {
     );
 
     constructor(IDomainSpoke spoke, address l1Bridge, address tokenPolicyOwner, address initialTokenPolicy) {
-        if (l1Bridge == address(0)) revert ZeroL1Bridge();
-        if (address(spoke).code.length == 0) revert SpokeHasNoCode();
-        if (tokenPolicyOwner == address(0)) revert ZeroPolicyOwner();
-        if (initialTokenPolicy.code.length == 0) revert PolicyHasNoCode();
-        if (initialTokenPolicy == address(spoke)) revert InvalidTokenPolicy();
+        require(l1Bridge != address(0), ZeroL1Bridge());
+        require(address(spoke).code.length != 0, SpokeHasNoCode());
+        require(tokenPolicyOwner != address(0), ZeroPolicyOwner());
+        require(initialTokenPolicy.code.length != 0, PolicyHasNoCode());
+        require(initialTokenPolicy != address(spoke), InvalidTokenPolicy());
         SPOKE = spoke;
         _L1_CHAIN_ID = spoke.L1_CHAIN_ID();
         L1_BRIDGE = l1Bridge;
@@ -62,9 +62,9 @@ contract DomainBridge is IDomainMessageReceiver {
     /// use. Only the spoke may deliver, and only messages the counterpart L1Bridge sent count -
     /// anyone can send arbitrary payloads through the hub.
     function onDomainMessage(uint64 sourceChainId, address from, bytes calldata data) external {
-        if (msg.sender != address(SPOKE)) revert NotSpoke();
-        if (sourceChainId != _L1_CHAIN_ID) revert NotFromL1();
-        if (from != L1_BRIDGE) revert NotL1Bridge();
+        require(msg.sender == address(SPOKE), NotSpoke());
+        require(sourceChainId == _L1_CHAIN_ID, NotFromL1());
+        require(from == L1_BRIDGE, NotL1Bridge());
 
         (address recipient, address l1Token, uint256 amount) = MessageLib.decodeTransfer(data);
         BridgedERC20 token = bridgedTokens[l1Token];
@@ -80,10 +80,10 @@ contract DomainBridge is IDomainMessageReceiver {
     /// `recipient` once the message is proven there.
     /// @param salt Fresh cryptographically random bytes, kept private until relay.
     function bridgeToL1(address recipient, address l1Token, uint256 amount, bytes32 salt) external {
-        if (recipient == address(0)) revert ZeroRecipient();
-        if (amount == 0) revert ZeroAmount();
+        require(recipient != address(0), ZeroRecipient());
+        require(amount != 0, ZeroAmount());
         BridgedERC20 token = bridgedTokens[l1Token];
-        if (address(token) == address(0)) revert UnknownToken();
+        require(address(token) != address(0), UnknownToken());
 
         // Burn before messaging: the withdrawal message must never overstate what was
         // actually destroyed on the domain.
