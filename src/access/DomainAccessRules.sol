@@ -80,7 +80,7 @@ contract DomainAccessRules is IDomainAccessPolicy {
         // words are visited by increasing offset, so the first one the calldata does not reach
         // in full ends the scan. Every reached listed word must be a canonical ABI address,
         // rejected rather than truncated, even when another listed word already matched.
-        bool matched;
+        bool matched = false;
         uint256 subjects = rule.subjectArguments;
         for (uint256 offset = 4; subjects != 0; (offset, subjects) = (offset + 32, subjects >> 1)) {
             if ((subjects & 1) == 0) continue;

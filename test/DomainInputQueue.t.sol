@@ -797,12 +797,12 @@ contract DomainInputQueueTest is DomainTestBase {
             modelInterval,
             maxUnattestedPeriods
         );
-        modelBlocks.push(uint64(block.number));
+        modelBlocks.push(uint64(vm.getBlockNumber()));
         if (seed % 3 != 0) {
             _relocateModelQueue(uint64((seed % 3) * InputQueue.CAPACITY - 1 - (seed >> 16) % 60));
         }
         // The schedule starts at the last height below the registering block.
-        uint64 attested = uint64(block.number - 1) / modelInterval * modelInterval;
+        uint64 attested = uint64(vm.getBlockNumber() - 1) / modelInterval * modelInterval;
         assertEq(hub.domainBlockNumbers(MODEL_CHAIN_ID), attested);
 
         for (uint256 step = 0; step < 80; step++) {
@@ -810,12 +810,12 @@ contract DomainInputQueueTest is DomainTestBase {
             uint256 action = seed % 8;
             uint256 amount = (seed >> 8) % 23;
             if (action < 2) {
-                vm.roll(block.number + 1 + amount * modelInterval / 8);
+                vm.roll(vm.getBlockNumber() + 1 + amount * modelInterval / 8);
             } else if (action < 6) {
                 _modelInput(action - 2, abi.encodePacked(seed, new bytes(amount * 5)), maxUnattestedPeriods);
             } else {
                 uint64 first = attested / modelInterval + 1;
-                uint64 last = uint64(block.number - 1) / modelInterval;
+                uint64 last = uint64(vm.getBlockNumber() - 1) / modelInterval;
                 if (last < first) continue;
                 attested = (first + uint64(amount) % (last - first + 1)) * modelInterval;
                 _attestAt(MODEL_CHAIN_ID, attested);

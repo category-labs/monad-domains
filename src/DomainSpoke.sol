@@ -70,6 +70,8 @@ contract DomainSpoke is IDomainSpoke {
         if (domainChainId == l1ChainId) revert DomainIsL1();
         if (l1ChainId > type(uint64).max) revert L1ChainIdTooLarge();
         DOMAIN_CHAIN_ID = domainChainId;
+        // The constructor checked the uint64 bound above.
+        // forge-lint: disable-next-line(unsafe-typecast)
         L1_CHAIN_ID = uint64(l1ChainId);
         HUB = hub;
     }
@@ -226,8 +228,11 @@ contract DomainSpoke is IDomainSpoke {
         // The sender travels inside the sealed plaintext, so the envelope names nobody. The
         // ciphertext already hides the content, so the envelope carries no salt and `salt` is unused.
         bytes memory plaintext = MessageLib.encodePlaintext(msg.sender, to, data);
+        // The fixed encryption precompile returns ciphertext without calling the spoke.
+        // forge-lint: disable-start(reentrancy-no-eth)
         bytes memory ciphertext = IDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE)
             .sealMessage(destinationChainId, domainMessageCount, plaintext);
+        // forge-lint: disable-end(reentrancy-no-eth)
         // A ciphertext is longer than what it seals: an empty or echoed result is not one.
         if (ciphertext.length <= plaintext.length) revert InvalidCiphertext();
         messageId = _recordDomainMessage(destinationChainId, address(0), address(0), ciphertext, bytes32(0));

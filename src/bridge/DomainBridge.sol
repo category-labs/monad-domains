@@ -44,6 +44,8 @@ contract DomainBridge is IDomainMessageReceiver {
         address indexed sender, address recipient, address indexed l1Token, uint256 amount, bytes32 indexed messageId
     );
 
+    // The code-length check rejects an initial policy at the zero address.
+    // forge-lint: disable-next-line(missing-zero-check)
     constructor(IDomainSpoke spoke, address l1Bridge, address tokenPolicyOwner, address initialTokenPolicy) {
         if (l1Bridge == address(0)) revert ZeroL1Bridge();
         if (address(spoke).code.length == 0) revert SpokeHasNoCode();
