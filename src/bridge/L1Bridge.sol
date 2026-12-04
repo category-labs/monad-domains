@@ -84,6 +84,8 @@ contract L1Bridge is Ownable, IDomainMessageReceiver {
         IERC20 asset = IERC20(token);
         uint256 balanceBefore = asset.balanceOf(address(this));
         asset.safeTransferFrom(msg.sender, address(this), amount);
+        // Reject fee-on-transfer tokens: the received delta must equal `amount`.
+        // forge-lint: disable-next-line(incorrect-strict-equality)
         if (asset.balanceOf(address(this)) - balanceBefore != amount) revert FeeOnTransferTokenNotSupported();
 
         HUB.sendL1Message{value: msg.value}(

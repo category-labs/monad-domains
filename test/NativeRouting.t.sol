@@ -437,7 +437,7 @@ contract NativeRoutingTest is DomainTestBase {
         MessageLib.DomainMessage memory message = _send(address(receiver), hex"1234");
         bytes32 anchor = _attestBatch(hub, spokeA, KEY);
         // B has left its registration unattested for more periods than it allows.
-        vm.roll(block.number + uint256(MAX_UNATTESTED_PERIODS) * CHECKPOINT_INTERVAL);
+        vm.roll(vm.getBlockNumber() + uint256(MAX_UNATTESTED_PERIODS) * CHECKPOINT_INTERVAL);
         vm.deal(address(this), 1 ether);
         vm.expectRevert(
             abi.encodeWithSelector(

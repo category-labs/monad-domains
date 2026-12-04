@@ -20,6 +20,8 @@ contract BridgedERC20 is ERC20 {
     }
 
     constructor(
+        // The L1 token address is metadata. It grants no rights on this chain.
+        // forge-lint: disable-next-line(missing-zero-check)
         address l1Token,
         string memory name_,
         string memory symbol_,

@@ -195,7 +195,7 @@ abstract contract DomainTestBase is Test {
     function _attest(DomainHub hub, uint64 chainId, uint64 l1Block, bytes32 root, bytes32 anchor, uint256[] memory keys)
         internal
     {
-        if (block.number <= l1Block) vm.roll(uint256(l1Block) + 1);
+        if (vm.getBlockNumber() <= l1Block) vm.roll(uint256(l1Block) + 1);
         for (uint256 i = 0; i < keys.length; i++) {
             hub.submitStateSignature(
                 chainId, l1Block, root, anchor, _signTransition(hub, chainId, l1Block, root, anchor, keys[i])

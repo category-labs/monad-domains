@@ -144,7 +144,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         if (maxUnattestedPeriods_ == 0 || maxUnattestedPeriods_ > InputQueue.MAX_PERIODS) {
             revert InvalidMaxUnattestedPeriods(InputQueue.MAX_PERIODS);
         }
-        // All zero is not a usable X25519 public key.
+        // All zero is not a usable X25519 public key. The length check above bounds the cast to 32 bytes.
+        // forge-lint: disable-next-line(unsafe-typecast)
         if (encryptionPubKey.length != ENCRYPTION_PUB_KEY_LENGTH || bytes32(encryptionPubKey) == 0) {
             revert InvalidEncryptionPubKey();
         }
@@ -152,11 +153,13 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 queueConfig = (uint256(maxUnattestedPeriods_) << 64) | checkpointInterval;
         InputQueue.store(queue, InputQueue.CONFIG, queueConfig);
         // The registering L1 block is the domain's block 0.
+        // forge-lint: disable-next-line(unsafe-typecast)
         InputQueue.store(queue, InputQueue.LATEST, uint256(uint64(block.number)) << 64);
         InputQueue.State memory state;
         _openBlock(queue, state, queueConfig, 0, 0);
         InputQueue.storeState(queue, state);
         // The first checkpoint is the first scheduled height that covers the registering block.
+        // forge-lint: disable-next-line(divide-before-multiply,unsafe-typecast)
         domainBlockNumbers[domainChainId] = uint64((block.number - 1) / checkpointInterval * checkpointInterval);
 
         DomainConfig storage config = _configs[domainChainId];
@@ -167,8 +170,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         config.encryptionPubKey = encryptionPubKey;
         for (uint256 i = 0; i < validators.length; i++) {
             address validator = validators[i];
+            // Every validator must be nonzero and distinct; reject the whole registration otherwise.
+            // forge-lint: disable-start(require-revert-in-loop)
             if (validator == address(0)) revert ZeroValidator();
             if (config.isValidator[validator]) revert DuplicateValidator(validator);
+            // forge-lint: disable-end(require-revert-in-loop)
             config.isValidator[validator] = true;
             config.validators.push(validator);
         }
@@ -272,6 +278,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             domainBlockNumbers[domainChainId] = domainBlockNumber;
             // The attested state covers every input up to this height: stop holding them.
             uint256 queue = InputQueue.base(domainChainId);
+            // Bits 64..127 of `LATEST` hold the latest L1 block number.
+            // forge-lint: disable-next-line(unsafe-typecast)
             uint64 latestL1Block = uint64(InputQueue.load(queue, InputQueue.LATEST) >> 64);
             InputQueue.release(
                 queue, domainBlockNumber / checkpointInterval, _period(latestL1Block, checkpointInterval)
@@ -387,6 +395,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             SafeCast.toUint64(block.chainid),
             address(this),
             spoke,
+            // Registration checked that a present encryption public key is 32 bytes.
+            // forge-lint: disable-next-line(unsafe-typecast)
             MessageLib.encodeEncryptionPubKey(keyChainId, bytes32(encryptionPubKey)),
             msg.value
         );
@@ -402,7 +412,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         address to,
         bytes memory data,
         uint256 fee
-    ) internal returns (uint256 nonce) {
+    ) internal returns (uint64 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
         {
@@ -412,12 +422,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         InputQueue.State memory state = InputQueue.loadState(queue);
         nonce = state.messageCount++;
         _recordInput(
-            queue,
-            config,
-            state,
-            InputQueue.MESSAGE,
-            fee,
-            abi.encodePacked(sourceChainId, from, to, uint64(nonce), data)
+            queue, config, state, InputQueue.MESSAGE, fee, abi.encodePacked(sourceChainId, from, to, nonce, data)
         );
         accruedFees[domainChainId] += fee;
         bytes32 messageHash = MessageLib.hashMessage(MessageLib.Message(sourceChainId, from, to, data, nonce));
@@ -433,7 +438,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 sourceNonce,
         bytes calldata ciphertext,
         uint256 fee
-    ) internal returns (uint256 nonce) {
+    ) internal returns (uint64 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
         if (_configs[domainChainId].encryptionPubKey.length == 0) revert NoEncryptionPubKey(domainChainId);
@@ -449,7 +454,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             state,
             InputQueue.ENCRYPTED_MESSAGE,
             fee,
-            abi.encodePacked(sourceChainId, SafeCast.toUint64(sourceNonce), uint64(nonce), ciphertext)
+            abi.encodePacked(sourceChainId, SafeCast.toUint64(sourceNonce), nonce, ciphertext)
         );
         accruedFees[domainChainId] += fee;
         emit EncryptedMessageRecorded(domainChainId, sourceChainId, sourceNonce, ciphertext, nonce, fee);
@@ -482,7 +487,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     ) internal {
         uint256 latest = InputQueue.load(queue, InputQueue.LATEST);
         uint256 gasSold = latest >> 192;
-        uint256 inputWords = uint64(latest >> 128);
+        uint256 inputWords = (latest >> 128) & type(uint64).max;
+        // Unpack `l1BlockNumber(64) | domainBlockNumber(64)` from `LATEST` and store `block.number`.
+        // forge-lint: disable-start(unsafe-typecast)
         if (uint64(latest >> 64) != block.number) {
             uint64 domainBlockNumber = uint64(latest) + 1;
             _openBlock(queue, state, config, uint64(latest >> 64), domainBlockNumber);
@@ -490,13 +497,16 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             gasSold = 0;
             inputWords = 0;
         }
+        // forge-lint: disable-end(unsafe-typecast)
         gasSold += fee / DOMAIN_GAS_PRICE;
         if (gasSold > DOMAIN_BLOCK_GAS_LIMIT) revert DomainBlockGasLimitExceeded(gasSold, DOMAIN_BLOCK_GAS_LIMIT);
         inputWords += InputQueue.inputWords(payload.length);
         if (inputWords > DOMAIN_BLOCK_WORD_LIMIT) {
             revert DomainBlockSizeLimitExceeded(inputWords, DOMAIN_BLOCK_WORD_LIMIT);
         }
-        InputQueue.store(queue, InputQueue.LATEST, (gasSold << 192) | (inputWords << 128) | uint128(latest));
+        InputQueue.store(
+            queue, InputQueue.LATEST, (gasSold << 192) | (inputWords << 128) | (latest & type(uint128).max)
+        );
 
         // The gas limit above keeps `fee` far below the 88 bits a header holds.
         InputQueue.push(queue, state, InputQueue.inputHeader(kind, fee), payload);
@@ -512,25 +522,36 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint64 previousL1Block,
         uint64 domainBlockNumber
     ) internal {
+        // `config` packs `maxUnattestedPeriods(8) | checkpointInterval(64)`; `block.number` fits in 64 bits.
+        // forge-lint: disable-start(unsafe-typecast)
         uint64 checkpointInterval = uint64(config);
         uint64 period = _period(uint64(block.number), checkpointInterval);
         if (state.head == state.tail || period != _period(previousL1Block, checkpointInterval)) {
             InputQueue.openPeriod(queue, state, period, uint8(config >> 64));
         }
+        // forge-lint: disable-end(unsafe-typecast)
         // The probe fails on an L1 revision without slot numbers, taking the gas it was given.
-        uint56 slotNumber;
+        uint56 slotNumber = 0;
+        // The immutable probe deployed by the constructor returns one word or reverts.
+        // forge-lint: disable-next-line(return-bomb)
         (bool success, bytes memory result) = SLOT_NUMBER_PROBE.staticcall{gas: 200}("");
+        // The probe returns a 32-byte word; the queue header stores its low 56 bits.
+        // forge-lint: disable-next-line(unsafe-typecast)
         if (success && result.length == 32) slotNumber = uint56(uint256(bytes32(result)));
         InputQueue.pushBlock(queue, state, InputQueue.blockHeader(domainBlockNumber, slotNumber), block.prevrandao);
     }
 
     /// @dev The checkpoint period of an L1 block: the first scheduled checkpoint at or above it.
     function _period(uint64 l1BlockNumber, uint64 checkpointInterval) internal pure returns (uint64) {
+        // With `checkpointInterval >= 1`, the quotient never exceeds `l1BlockNumber` (a `uint64`).
+        // forge-lint: disable-next-line(unsafe-typecast)
         return uint64((uint256(l1BlockNumber) + checkpointInterval - 1) / checkpointInterval);
     }
 
     function blockGas(uint64 domainChainId) external view returns (uint64 blockNumber, uint192 gasSold) {
         uint256 latest = InputQueue.load(InputQueue.base(domainChainId), InputQueue.LATEST);
+        // Unpack `gasSold(64)` and `l1BlockNumber(64)` from `LATEST`.
+        // forge-lint: disable-next-line(unsafe-typecast)
         return (uint64(latest >> 64), uint192(latest >> 192));
     }
 
@@ -540,6 +561,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         returns (uint64 l1BlockNumber, uint64 domainBlockNumber)
     {
         uint256 latest = InputQueue.load(InputQueue.base(domainChainId), InputQueue.LATEST);
+        // Unpack `l1BlockNumber(64)` and `domainBlockNumber(64)` from `LATEST`.
+        // forge-lint: disable-next-line(unsafe-typecast)
         return (uint64(latest >> 64), uint64(latest));
     }
 
@@ -559,6 +582,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         if (recipient == address(0)) revert DomainNotRegistered(domainChainId);
         uint256 amount = accruedFees[domainChainId];
         accruedFees[domainChainId] = 0;
+        // Only the registered recipient can receive this balance.
+        // forge-lint: disable-next-line(arbitrary-send-eth)
         (bool success,) = recipient.call{value: amount}("");
         if (!success) revert FeeTransferFailed(recipient, amount);
         emit FeesWithdrawn(domainChainId, recipient, amount);

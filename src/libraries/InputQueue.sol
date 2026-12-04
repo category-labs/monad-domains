@@ -87,10 +87,13 @@ library InputQueue {
 
     function loadState(uint256 queue) internal view returns (State memory state) {
         uint256 word = load(queue, STATE);
+        // Unpack the four 64-bit fields of the state word.
+        // forge-lint: disable-start(unsafe-typecast)
         state.head = uint64(word);
         state.tail = uint64(word >> 64);
         state.firstPeriod = uint64(word >> 128);
         state.messageCount = uint64(word >> 192);
+        // forge-lint: disable-end(unsafe-typecast)
     }
 
     function storeState(uint256 queue, State memory state) internal {
@@ -104,8 +107,11 @@ library InputQueue {
 
     /// @dev Header of the block entry that opens `domainBlockNumber` in the current L1 block.
     function blockHeader(uint64 domainBlockNumber, uint56 slotNumber) internal view returns (uint256) {
+        // `block.number` and `block.timestamp` fit in 64 bits.
+        // forge-lint: disable-start(unsafe-typecast)
         return (uint256(BLOCK) << 248) | (uint256(uint64(block.number)) << 184)
             | (uint256(uint64(block.timestamp)) << 120) | (uint256(domainBlockNumber) << 56) | slotNumber;
+        // forge-lint: disable-end(unsafe-typecast)
     }
 
     /// @dev Header of an input. `fee` must fit in 88 bits.
@@ -136,7 +142,7 @@ library InputQueue {
         if (available < 2) revert IDomainHub.InputQueueFull(2, available);
         store(queue, DATA + head % CAPACITY, header);
         store(queue, DATA + (head + 1) % CAPACITY, prevrandao);
-        state.head = uint64(head + 2);
+        state.head += 2;
     }
 
     /// @dev Appends an entry: `header` with the payload's length, then the payload in chunks.
@@ -165,6 +171,8 @@ library InputQueue {
                 ptr := add(ptr, CHUNK)
             }
         }
+        // `head` counts written words, far below `type(uint64).max`.
+        // forge-lint: disable-next-line(unsafe-typecast)
         state.head = uint64(head + chunks + 1);
     }
 
@@ -178,6 +186,8 @@ library InputQueue {
         for (uint64 p = period + 1; p <= latestPeriod; p++) {
             uint256 item = load(queue, TABLE + p % MAX_PERIODS);
             if (item >> 64 == p) {
+                // Low 64 bits of the table item hold the period's starting position.
+                // forge-lint: disable-next-line(unsafe-typecast)
                 state.tail = uint64(item);
                 state.firstPeriod = p;
                 break;
@@ -191,7 +201,7 @@ library InputQueue {
     /// replace a nonzero word.
     function prime(uint256 queue, uint256 from, uint256 count) internal {
         if (from > CAPACITY || count > CAPACITY - from) revert IDomainHub.InputQueueBadIndex(CAPACITY);
-        uint256 head = uint64(load(queue, STATE));
+        uint256 head = load(queue, STATE) & type(uint64).max;
         if (from < head) {
             uint256 written = head - from;
             if (written >= count) return;
