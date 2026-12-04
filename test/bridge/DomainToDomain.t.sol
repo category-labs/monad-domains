@@ -12,6 +12,7 @@ import {MessageLib} from "../../src/libraries/MessageLib.sol";
 import {DomainHub} from "../../src/DomainHub.sol";
 import {DomainSpoke} from "../../src/DomainSpoke.sol";
 import {TestERC20} from "../mocks/TestERC20.sol";
+import {MockDomainEncryption} from "../mocks/MockDomainEncryption.sol";
 import {DomainTestBase} from "../helpers/DomainTestBase.sol";
 
 /// @notice Atomically completes a domain A -> L1 withdrawal and re-bridges the released
@@ -61,6 +62,7 @@ contract DomainToDomainTest is DomainTestBase {
     DomainHub internal hub;
     DomainSpoke internal spokeA;
     DomainSpoke internal spokeB;
+    MockDomainEncryption internal precompile;
     L1Bridge internal l1BridgeA;
     L1Bridge internal l1BridgeB;
     DomainBridge internal domainBridgeA;
@@ -82,6 +84,7 @@ contract DomainToDomainTest is DomainTestBase {
         _registerDomain(hub, CHAIN_B, VALIDATOR_KEY);
         spokeA = new DomainSpoke(CHAIN_A, block.chainid, address(hub));
         spokeB = new DomainSpoke(CHAIN_B, block.chainid, address(hub));
+        precompile = _installEncryptionPrecompile();
 
         // Application: an independent bridge pair per domain, sharing the L1 token.
         l1BridgeA = new L1Bridge(hub, CHAIN_A);
@@ -238,7 +241,7 @@ contract DomainToDomainTest is DomainTestBase {
         returns (MessageLib.DomainMessage memory message, bytes32 anchor)
     {
         vm.prank(sender);
-        domainBridgeA.bridgeToL1(recipient, address(token), amount, TEST_SALT);
+        domainBridgeA.bridgeToL1(recipient, address(token), amount);
 
         uint256 nonce = _domainANonce++;
         anchor = _attestBatch(hub, spokeA, VALIDATOR_KEY);
@@ -248,7 +251,7 @@ contract DomainToDomainTest is DomainTestBase {
             from: address(domainBridgeA),
             to: address(l1BridgeA),
             data: MessageLib.encodeTransfer(recipient, address(token), amount),
-            salt: TEST_SALT,
+            salt: precompile.saltAt(precompile.salts() - 1), // the salt of this withdrawal
             sourceNonce: nonce
         });
     }

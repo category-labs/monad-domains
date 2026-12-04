@@ -607,13 +607,13 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_sendDomainMessage_recordsIdByNonceAndEmitsPreimage() public {
         MessageLib.DomainMessage memory message =
-            MessageLib.DomainMessage(CHAIN_ID, uint64(block.chainid), alice, bob, 0, TEST_SALT, hex"cafe");
+            MessageLib.DomainMessage(CHAIN_ID, uint64(block.chainid), alice, bob, 0, precompile.saltAt(0), hex"cafe");
         bytes32 expectedHash = MessageLib.hashDomainMessage(message, block.chainid, address(hub));
 
         vm.expectEmit(address(spoke));
         emit IDomainSpoke.DomainMessageRecorded(expectedHash, abi.encode(message));
         vm.prank(alice);
-        bytes32 messageId = spoke.sendDomainMessage(uint64(block.chainid), bob, hex"cafe", TEST_SALT);
+        bytes32 messageId = spoke.sendDomainMessage(uint64(block.chainid), bob, hex"cafe");
 
         assertEq(messageId, expectedHash);
         assertEq(spoke.domainMessageCount(), 1);
@@ -623,15 +623,16 @@ contract DomainMessagingTest is DomainTestBase {
     function test_domainMessageIds_storedByNonce() public {
         for (uint256 i = 0; i < 5; i++) {
             vm.prank(alice);
-            spoke.sendDomainMessage(uint64(block.chainid), bob, abi.encodePacked(i), TEST_SALT);
+            spoke.sendDomainMessage(uint64(block.chainid), bob, abi.encodePacked(i));
         }
         assertEq(spoke.domainMessageCount(), 5);
 
-        // Each id is the hash of its envelope, keyed by nonce; an unrecorded nonce reads zero.
+        // Each id is the hash of its envelope, with a salt of its own, keyed by nonce; an
+        // unrecorded nonce reads zero.
         bytes32[] memory ids = _batchLeaves(spoke, 0, 5);
         for (uint256 i = 0; i < 5; i++) {
             MessageLib.DomainMessage memory message = MessageLib.DomainMessage(
-                CHAIN_ID, uint64(block.chainid), alice, bob, i, TEST_SALT, abi.encodePacked(i)
+                CHAIN_ID, uint64(block.chainid), alice, bob, i, precompile.saltAt(i), abi.encodePacked(i)
             );
             assertEq(ids[i], MessageLib.hashDomainMessage(message, block.chainid, address(hub)));
         }
@@ -658,28 +659,18 @@ contract DomainMessagingTest is DomainTestBase {
         vm.expectEmit(address(spoke));
         emit IDomainSpoke.DomainMessageRecorded(expectedHash, abi.encode(message));
         vm.prank(alice);
-        bytes32 messageId = spoke.sendDomainMessage(8888, bob, hex"cafe", TEST_SALT);
+        bytes32 messageId = spoke.sendDomainMessage(8888, bob, hex"cafe");
 
         assertEq(messageId, expectedHash);
         assertEq(spoke.domainMessageIds(0), expectedHash);
         assertEq(precompile.seals(), 1);
-    }
-
-    function test_sendDomainMessage_requiresSaltOnlyForTheL1() public {
-        _registerDomain(hub, 8888, K1);
-        _deliverEncryptionPubKey(hub, spoke, 8888);
-        vm.startPrank(alice);
-        vm.expectRevert(IDomainSpoke.ZeroSalt.selector);
-        spoke.sendDomainMessage(uint64(block.chainid), bob, hex"cafe", bytes32(0));
-        spoke.sendDomainMessage(8888, bob, hex"cafe", bytes32(0));
-        vm.stopPrank();
-        assertEq(spoke.domainMessageCount(), 1);
+        assertEq(precompile.salts(), 0, "no salt for a domain destination");
     }
 
     function test_sendDomainMessage_rejectsDestinationWithoutEncryptionPubKey() public {
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionPubKey.selector, uint64(8888)));
-        spoke.sendDomainMessage(8888, bob, hex"cafe", TEST_SALT);
+        spoke.sendDomainMessage(8888, bob, hex"cafe");
         assertEq(spoke.domainMessageCount(), 0);
         assertEq(precompile.seals(), 0);
     }
@@ -697,7 +688,7 @@ contract DomainMessagingTest is DomainTestBase {
             );
             vm.prank(alice);
             vm.expectRevert(IDomainSpoke.InvalidCiphertext.selector);
-            spoke.sendDomainMessage(8888, bob, hex"cafe", TEST_SALT);
+            spoke.sendDomainMessage(8888, bob, hex"cafe");
         }
         assertEq(spoke.domainMessageCount(), 0);
     }
@@ -706,9 +697,13 @@ contract DomainMessagingTest is DomainTestBase {
         _registerDomain(hub, 8888, K1);
         _deliverEncryptionPubKey(hub, spoke, 8888);
         vm.etch(DOMAIN_ENCRYPTION_PRECOMPILE, "");
-        vm.prank(alice);
-        vm.expectRevert();
-        spoke.sendDomainMessage(8888, bob, hex"cafe", TEST_SALT);
+        // Without it, a message to the L1 gets no salt and one to a domain no ciphertext.
+        uint64[2] memory destinations = [uint64(block.chainid), 8888];
+        for (uint256 i = 0; i < destinations.length; i++) {
+            vm.prank(alice);
+            vm.expectRevert();
+            spoke.sendDomainMessage(destinations[i], bob, hex"cafe");
+        }
         assertEq(spoke.domainMessageCount(), 0);
     }
 
