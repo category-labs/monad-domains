@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
 import {IDomainHub} from "../interfaces/IDomain.sol";
 
@@ -118,8 +118,11 @@ library InputQueue {
     function openPeriod(uint256 queue, State memory state, uint64 period, uint8 maxUnattestedPeriods) internal {
         if (state.head == state.tail) {
             state.firstPeriod = period;
-        } else if (period - state.firstPeriod >= maxUnattestedPeriods) {
-            revert IDomainHub.TooManyUnattestedPeriods(period, state.firstPeriod, maxUnattestedPeriods);
+        } else {
+            require(
+                period - state.firstPeriod < maxUnattestedPeriods,
+                IDomainHub.TooManyUnattestedPeriods(period, state.firstPeriod, maxUnattestedPeriods)
+            );
         }
         store(queue, TABLE + period % MAX_PERIODS, (uint256(period) << 64) | state.head);
     }
@@ -133,7 +136,7 @@ library InputQueue {
     function pushBlock(uint256 queue, State memory state, uint256 header, uint256 prevrandao) internal {
         uint256 head = state.head;
         uint256 available = CAPACITY - (head - state.tail);
-        if (available < 2) revert IDomainHub.InputQueueFull(2, available);
+        require(available >= 2, IDomainHub.InputQueueFull(2, available));
         store(queue, DATA + head % CAPACITY, header);
         store(queue, DATA + (head + 1) % CAPACITY, prevrandao);
         state.head = uint64(head + 2);
@@ -146,7 +149,7 @@ library InputQueue {
         uint256 head = state.head;
         uint256 needed = chunks + 1;
         uint256 available = CAPACITY - (head - state.tail);
-        if (needed > available) revert IDomainHub.InputQueueFull(needed, available);
+        require(needed <= available, IDomainHub.InputQueueFull(needed, available));
         // The check above keeps `length` within its 32 bits.
         header |= length << 216;
         assembly ("memory-safe") {
@@ -190,7 +193,7 @@ library InputQueue {
     /// filler into each one no entry has reached yet, so the first entries to reach them only
     /// replace a nonzero word.
     function prime(uint256 queue, uint256 from, uint256 count) internal {
-        if (from > CAPACITY || count > CAPACITY - from) revert IDomainHub.InputQueueBadIndex(CAPACITY);
+        require(from <= CAPACITY && count <= CAPACITY - from, IDomainHub.InputQueueBadIndex(CAPACITY));
         uint256 head = uint64(load(queue, STATE));
         if (from < head) {
             uint256 written = head - from;
