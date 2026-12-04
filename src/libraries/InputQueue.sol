@@ -149,23 +149,48 @@ library InputQueue {
         if (needed > available) revert IDomainHub.InputQueueFull(needed, available);
         // The check above keeps `length` within its 32 bits.
         header |= length << 216;
-        assembly ("memory-safe") {
-            let mask := sub(CAPACITY, 1)
-            let data := add(queue, DATA)
-            sstore(add(data, and(head, mask)), header)
-            let ptr := add(payload, 32)
-            for { let i := 0 } lt(i, chunks) { i := add(i, 1) } {
-                let chunk := or(CHUNK_TAG, shr(8, mload(ptr)))
-                if eq(add(i, 1), chunks) {
-                    // Zero whatever follows the payload in memory out of the last chunk.
-                    let used := add(1, sub(length, mul(i, CHUNK)))
-                    chunk := and(chunk, not(shr(mul(8, used), not(0))))
+
+        // Example for a 33-byte payload (b0..b32):
+        //   Header slot          [ header ]
+        //   First 32-byte read   [ b0 ... b30 | b31 ]
+        //   First chunk slot     [ 0x01 | b0 ... b30 ]
+        //   Final chunk slot     [ 0x01 | b31 b32 | 29 zero bytes ]
+        //
+        // The loop reads 32 bytes at a time while at least 32 remain. The final chunk may have
+        // fewer, so copying its 1 to 31 bytes into zeroed memory avoids reading past the payload.
+        //
+        // `head` is a uint64 and the entry fits in `CAPACITY` slots, so this math cannot overflow.
+        unchecked {
+            uint256 ring = queue + DATA;
+            store(ring, head % CAPACITY, header);
+            ++head;
+
+            uint256 offset;
+            while (offset + CHUNK < length) {
+                uint256 word;
+                assembly ("memory-safe") {
+                    word := mload(add(add(payload, 32), offset))
                 }
-                sstore(add(data, and(add(add(head, 1), i), mask)), chunk)
-                ptr := add(ptr, CHUNK)
+                store(ring, head % CAPACITY, CHUNK_TAG | (word >> 8));
+                offset += CHUNK;
+                ++head;
             }
+            if (offset < length) {
+                store(ring, head % CAPACITY, _lastChunk(payload, offset));
+                ++head;
+            }
+            state.head = uint64(head);
         }
-        state.head = uint64(head + chunks + 1);
+    }
+
+    /// @dev Builds the final chunk at memory 0: `0x01`, the last 1 to 31 bytes, then zero bytes.
+    function _lastChunk(bytes memory payload, uint256 offset) private pure returns (uint256 word) {
+        uint256 remaining = payload.length - offset;
+        assembly ("memory-safe") {
+            mstore(0, CHUNK_TAG)
+            mcopy(1, add(add(payload, 32), offset), remaining)
+            word := mload(0)
+        }
     }
 
     /// @notice Releases every entry of the periods up to `period`. `latestPeriod` is the
