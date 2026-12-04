@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
@@ -105,7 +105,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         assembly ("memory-safe") {
             probe := create(0, add(initCode, 32), mload(initCode))
         }
-        if (probe == address(0)) revert SlotNumberProbeNotDeployed();
+        require(probe != address(0), SlotNumberProbeNotDeployed());
         SLOT_NUMBER_PROBE = probe;
         // Only a proxy takes an owner: the implementation itself stays without one.
         _disableInitializers();
@@ -132,22 +132,24 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint64 checkpointInterval,
         uint8 maxUnattestedPeriods_
     ) external {
-        if (domainChainId == block.chainid) revert L1ChainIdNotAllowed();
+        require(domainChainId != block.chainid, L1ChainIdNotAllowed());
         uint256 queue = InputQueue.base(domainChainId);
-        if (InputQueue.load(queue, InputQueue.CONFIG) != 0) revert DomainAlreadyRegistered();
-        if (quorum == 0) revert ZeroQuorum();
-        if (quorum > validators.length) revert QuorumExceedsValidators();
+        require(InputQueue.load(queue, InputQueue.CONFIG) == 0, DomainAlreadyRegistered());
+        require(quorum != 0, ZeroQuorum());
+        require(quorum <= validators.length, QuorumExceedsValidators());
         // Two disjoint groups of validators can then never both reach the quorum.
-        if (2 * quorum <= validators.length) revert QuorumNotMajority();
-        if (feeRecipient == address(0)) revert ZeroFeeRecipient();
-        if (checkpointInterval == 0) revert ZeroCheckpointInterval();
-        if (maxUnattestedPeriods_ == 0 || maxUnattestedPeriods_ > InputQueue.MAX_PERIODS) {
-            revert InvalidMaxUnattestedPeriods(InputQueue.MAX_PERIODS);
-        }
+        require(2 * quorum > validators.length, QuorumNotMajority());
+        require(feeRecipient != address(0), ZeroFeeRecipient());
+        require(checkpointInterval != 0, ZeroCheckpointInterval());
+        require(
+            maxUnattestedPeriods_ != 0 && maxUnattestedPeriods_ <= InputQueue.MAX_PERIODS,
+            InvalidMaxUnattestedPeriods(InputQueue.MAX_PERIODS)
+        );
         // All zero is not a usable X25519 public key.
-        if (encryptionPubKey.length != ENCRYPTION_PUB_KEY_LENGTH || bytes32(encryptionPubKey) == 0) {
-            revert InvalidEncryptionPubKey();
-        }
+        require(
+            encryptionPubKey.length == ENCRYPTION_PUB_KEY_LENGTH && bytes32(encryptionPubKey) != 0,
+            InvalidEncryptionPubKey()
+        );
 
         uint256 queueConfig = (uint256(maxUnattestedPeriods_) << 64) | checkpointInterval;
         InputQueue.store(queue, InputQueue.CONFIG, queueConfig);
@@ -167,8 +169,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         config.encryptionPubKey = encryptionPubKey;
         for (uint256 i = 0; i < validators.length; i++) {
             address validator = validators[i];
-            if (validator == address(0)) revert ZeroValidator();
-            if (config.isValidator[validator]) revert DuplicateValidator(validator);
+            require(validator != address(0), ZeroValidator());
+            require(!config.isValidator[validator], DuplicateValidator(validator));
             config.isValidator[validator] = true;
             config.validators.push(validator);
         }
@@ -244,20 +246,18 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     ) external {
         DomainConfig storage config = _configs[domainChainId];
         uint64 checkpointInterval = config.checkpointInterval;
-        if (checkpointInterval == 0) revert DomainNotRegistered(domainChainId);
+        require(checkpointInterval != 0, DomainNotRegistered(domainChainId));
         {
             uint64 latestBlockNumber = domainBlockNumbers[domainChainId];
-            if (domainBlockNumber <= latestBlockNumber) revert StaleBlockNumber(latestBlockNumber);
+            require(domainBlockNumber > latestBlockNumber, StaleBlockNumber(latestBlockNumber));
         }
-        if (domainBlockNumber >= block.number) revert BlockNumberNotInPast(block.number);
-        if (domainBlockNumber % checkpointInterval != 0) {
-            revert BlockNumberOffSchedule(checkpointInterval);
-        }
+        require(domainBlockNumber < block.number, BlockNumberNotInPast(block.number));
+        require(domainBlockNumber % checkpointInterval == 0, BlockNumberOffSchedule(checkpointInterval));
 
         bytes32 digest = stateTransitionDigest(domainChainId, domainBlockNumber, newBlockHash, domainAnchor);
         address signer = ECDSA.recoverCalldata(digest, signature);
-        if (!config.isValidator[signer]) revert NotValidator(signer);
-        if (hasVotedFor[digest][signer]) revert AlreadyVoted(signer);
+        require(config.isValidator[signer], NotValidator(signer));
+        require(!hasVotedFor[digest][signer], AlreadyVoted(signer));
 
         hasVotedFor[digest][signer] = true;
         uint256 votes = ++stateVotes[digest];
@@ -289,22 +289,22 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         payable
         returns (bool success)
     {
-        if (message.sourceChainId == message.destinationChainId) revert SameDomain();
-        if (_queueConfig(message.sourceChainId) == 0) revert DomainNotRegistered(message.sourceChainId);
+        require(message.sourceChainId != message.destinationChainId, SameDomain());
+        require(_queueConfig(message.sourceChainId) != 0, DomainNotRegistered(message.sourceChainId));
         bool toL1 = message.destinationChainId == block.chainid;
         if (toL1) {
-            if (message.to == address(0)) revert ZeroTarget();
+            require(message.to != address(0), ZeroTarget());
         } else {
             // A domain-bound envelope carries only a ciphertext; the destination recovers the
             // sender and target from it.
-            if (message.from != address(0)) revert EncryptedMessageWithSender();
-            if (message.to != address(0)) revert EncryptedMessageWithTarget();
-            if (message.salt != bytes32(0)) revert EncryptedMessageWithSalt();
+            require(message.from == address(0), EncryptedMessageWithSender());
+            require(message.to == address(0), EncryptedMessageWithTarget());
+            require(message.salt == bytes32(0), EncryptedMessageWithSalt());
         }
         bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(this));
-        if (relayedDomainMessages[message.sourceChainId][messageHash]) revert MessageAlreadyRelayed();
-        if (!domainAnchors[message.sourceChainId][anchor]) revert UnknownAnchor();
-        if (!MerkleProof.verifyCalldata(proof, anchor, messageHash)) revert InvalidProof();
+        require(!relayedDomainMessages[message.sourceChainId][messageHash], MessageAlreadyRelayed());
+        require(domainAnchors[message.sourceChainId][anchor], UnknownAnchor());
+        require(MerkleProof.verifyCalldata(proof, anchor, messageHash), InvalidProof());
         relayedDomainMessages[message.sourceChainId][messageHash] = true;
 
         if (!toL1) {
@@ -315,7 +315,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             return true; // Queued atomically; destination execution happens asynchronously.
         }
 
-        if (msg.value != 0) revert UnexpectedL1CallbackFee();
+        require(msg.value == 0, UnexpectedL1CallbackFee());
         success = LowLevelCall.callNoReturn(
             message.to,
             abi.encodeCall(IDomainMessageReceiver.onDomainMessage, (message.sourceChainId, message.from, message.data))
@@ -327,9 +327,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     function retryDomainMessage(MessageLib.DomainMessage calldata message) external {
-        if (message.destinationChainId != block.chainid) revert RetryOnDestinationDomain();
+        require(message.destinationChainId == block.chainid, RetryOnDestinationDomain());
         bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(this));
-        if (!failedDomainMessages[message.sourceChainId][messageHash]) revert NotFailedMessage();
+        require(failedDomainMessages[message.sourceChainId][messageHash], NotFailedMessage());
         delete failedDomainMessages[message.sourceChainId][messageHash];
         bool success = LowLevelCall.callNoReturn(
             message.to,
@@ -360,7 +360,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
         uint256 minFee = minSequencingFee(rlpTx.length);
-        if (msg.value < minFee) revert SequencingFeeTooLow(minFee);
+        require(msg.value >= minFee, SequencingFeeTooLow(minFee));
         _recordInput(queue, config, InputQueue.loadState(queue), InputQueue.TRANSACTION, msg.value, rlpTx);
         accruedFees[domainChainId] += msg.value;
         emit DomainTransactionSequenced(domainChainId, rlpTx, msg.value);
@@ -380,7 +380,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function sendEncryptionPubKey(uint64 domainChainId, address spoke, uint64 keyChainId) external payable {
         bytes memory encryptionPubKey = _configs[keyChainId].encryptionPubKey;
-        if (encryptionPubKey.length == 0) revert NoEncryptionPubKey(keyChainId);
+        require(encryptionPubKey.length != 0, NoEncryptionPubKey(keyChainId));
         // The hub itself is the sender, which is how the spoke recognizes a key message.
         _sendL1Message(
             domainChainId,
@@ -407,7 +407,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 config = _registeredConfig(domainChainId, queue);
         {
             uint256 minFee = minDeliveryFee(data.length);
-            if (fee < minFee) revert DeliveryFeeTooLow(minFee);
+            require(fee >= minFee, DeliveryFeeTooLow(minFee));
         }
         InputQueue.State memory state = InputQueue.loadState(queue);
         nonce = state.messageCount++;
@@ -436,10 +436,10 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
-        if (_configs[domainChainId].encryptionPubKey.length == 0) revert NoEncryptionPubKey(domainChainId);
+        require(_configs[domainChainId].encryptionPubKey.length != 0, NoEncryptionPubKey(domainChainId));
         {
             uint256 minFee = minDeliveryFee(ciphertext.length);
-            if (fee < minFee) revert DeliveryFeeTooLow(minFee);
+            require(fee >= minFee, DeliveryFeeTooLow(minFee));
         }
         InputQueue.State memory state = InputQueue.loadState(queue);
         nonce = state.messageCount++;
@@ -466,7 +466,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     /// @dev The config word of `queue`, the queue of `domainChainId`, which must be registered.
     function _registeredConfig(uint64 domainChainId, uint256 queue) internal view returns (uint256 config) {
         config = InputQueue.load(queue, InputQueue.CONFIG);
-        if (config == 0) revert DomainNotRegistered(domainChainId);
+        require(config != 0, DomainNotRegistered(domainChainId));
     }
 
     /// @dev Records one input in the domain's queue and counts its gas and its words against the
@@ -491,11 +491,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             inputWords = 0;
         }
         gasSold += fee / DOMAIN_GAS_PRICE;
-        if (gasSold > DOMAIN_BLOCK_GAS_LIMIT) revert DomainBlockGasLimitExceeded(gasSold, DOMAIN_BLOCK_GAS_LIMIT);
+        require(gasSold <= DOMAIN_BLOCK_GAS_LIMIT, DomainBlockGasLimitExceeded(gasSold, DOMAIN_BLOCK_GAS_LIMIT));
         inputWords += InputQueue.inputWords(payload.length);
-        if (inputWords > DOMAIN_BLOCK_WORD_LIMIT) {
-            revert DomainBlockSizeLimitExceeded(inputWords, DOMAIN_BLOCK_WORD_LIMIT);
-        }
+        require(
+            inputWords <= DOMAIN_BLOCK_WORD_LIMIT, DomainBlockSizeLimitExceeded(inputWords, DOMAIN_BLOCK_WORD_LIMIT)
+        );
         InputQueue.store(queue, InputQueue.LATEST, (gasSold << 192) | (inputWords << 128) | uint128(latest));
 
         // The gas limit above keeps `fee` far below the 88 bits a header holds.
@@ -556,11 +556,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     function withdrawFees(uint64 domainChainId) external {
         address recipient = _configs[domainChainId].feeRecipient;
         // Registration rejects a zero fee recipient.
-        if (recipient == address(0)) revert DomainNotRegistered(domainChainId);
+        require(recipient != address(0), DomainNotRegistered(domainChainId));
         uint256 amount = accruedFees[domainChainId];
         accruedFees[domainChainId] = 0;
         (bool success,) = recipient.call{value: amount}("");
-        if (!success) revert FeeTransferFailed(recipient, amount);
+        require(success, FeeTransferFailed(recipient, amount));
         emit FeesWithdrawn(domainChainId, recipient, amount);
     }
 }

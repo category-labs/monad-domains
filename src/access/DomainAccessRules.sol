@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.27;
 
 import {IDomainAccessControl, IDomainAccessPolicy} from "../interfaces/IDomainAccessControl.sol";
 
@@ -40,12 +40,12 @@ contract DomainAccessRules is IDomainAccessPolicy {
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = SPOKE.policyOwners(target);
-        if (policyOwner == address(0) || msg.sender != policyOwner) revert NotPolicyOwner();
+        require(policyOwner != address(0) && msg.sender == policyOwner, NotPolicyOwner());
         _;
     }
 
     constructor(IDomainAccessControl spoke) {
-        if (address(spoke) == address(0)) revert ZeroSpoke();
+        require(address(spoke) != address(0), ZeroSpoke());
         SPOKE = spoke;
     }
 
@@ -53,7 +53,7 @@ contract DomainAccessRules is IDomainAccessPolicy {
         external
         onlyPolicyOwner(target)
     {
-        if (mode == AccessMode.SubjectMatch && subjectArguments == 0) revert NoSubjectArguments();
+        require(mode != AccessMode.SubjectMatch || subjectArguments != 0, NoSubjectArguments());
         uint16 subjects = mode == AccessMode.SubjectMatch ? subjectArguments : 0;
         accessControl[target][selector] = AccessRule(mode, subjects);
         emit AccessControlSet(target, selector, mode, subjects);
