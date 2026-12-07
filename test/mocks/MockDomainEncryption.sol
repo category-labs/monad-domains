@@ -8,14 +8,24 @@ import {IDomainEncryption} from "../../src/interfaces/IDomainEncryption.sol";
 /// @dev Test double for the encryption precompile, etched at `DOMAIN_ENCRYPTION_PRECOMPILE`.
 /// Reads the destination's key from the calling spoke's storage, as the client does, and
 /// "seals" by prefixing the plaintext with the sealer, its domain, the destination, the
-/// sequence number and the key, so a test can open the ciphertext with `openMessage`.
+/// sequence number and the key, so a test can open the ciphertext with `openMessage`. Every
+/// salt is the one it was deployed with.
 contract MockDomainEncryption is IDomainEncryption {
     Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     /// @dev Slot of the spoke's `encryptionPubKeys` mapping.
     uint256 private constant ENCRYPTION_PUB_KEYS_SLOT = 7;
+    bytes32 private immutable SALT;
 
     /// @dev Number of successful seals.
     uint256 public seals;
+
+    constructor(bytes32 salt_) {
+        SALT = salt_;
+    }
+
+    function salt() external view returns (bytes32) {
+        return SALT;
+    }
 
     function sealMessage(uint64 destinationChainId, uint256 sequenceNumber, bytes calldata plaintext)
         external

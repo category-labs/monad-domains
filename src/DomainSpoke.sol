@@ -203,19 +203,19 @@ contract DomainSpoke is IDomainSpoke {
     // Domain-origin messaging (L1 execution or forwarding to another domain)
     // ---------------------------------------------------------------------
 
-    function sendDomainMessage(uint64 destinationChainId, address to, bytes calldata data, bytes32 salt)
+    function sendDomainMessage(uint64 destinationChainId, address to, bytes calldata data)
         external
         returns (bytes32 messageId)
     {
         require(destinationChainId != DOMAIN_CHAIN_ID, SameDomain());
         require(to != address(0), ZeroAddress());
         if (destinationChainId == L1_CHAIN_ID) {
-            require(salt != bytes32(0), ZeroSalt());
+            bytes32 salt = IDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE).salt();
             return _recordDomainMessage(destinationChainId, msg.sender, to, data, salt);
         }
         require(encryptionPubKeys[destinationChainId] != bytes32(0), NoEncryptionPubKey(destinationChainId));
         // The sender travels inside the sealed plaintext, so the envelope names nobody. The
-        // ciphertext already hides the content, so the envelope carries no salt and `salt` is unused.
+        // ciphertext already hides the content, so the envelope carries no salt.
         bytes memory plaintext = MessageLib.encodePlaintext(msg.sender, to, data);
         bytes memory ciphertext = IDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE)
             .sealMessage(destinationChainId, domainMessageCount, plaintext);

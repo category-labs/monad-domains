@@ -78,8 +78,7 @@ contract DomainBridge is IDomainMessageReceiver {
     /// @notice Burns `amount` of the bridged token for `l1Token` and sends a withdrawal
     /// message to the counterpart L1Bridge, which releases the locked L1 tokens to
     /// `recipient` once the message is proven there.
-    /// @param salt Fresh cryptographically random bytes, kept private until relay.
-    function bridgeToL1(address recipient, address l1Token, uint256 amount, bytes32 salt) external {
+    function bridgeToL1(address recipient, address l1Token, uint256 amount) external {
         require(recipient != address(0), ZeroRecipient());
         require(amount != 0, ZeroAmount());
         BridgedERC20 token = bridgedTokens[l1Token];
@@ -88,9 +87,8 @@ contract DomainBridge is IDomainMessageReceiver {
         // Burn before messaging: the withdrawal message must never overstate what was
         // actually destroyed on the domain.
         token.burn(msg.sender, amount);
-        bytes32 messageId = SPOKE.sendDomainMessage(
-            _L1_CHAIN_ID, L1_BRIDGE, MessageLib.encodeTransfer(recipient, l1Token, amount), salt
-        );
+        bytes32 messageId =
+            SPOKE.sendDomainMessage(_L1_CHAIN_ID, L1_BRIDGE, MessageLib.encodeTransfer(recipient, l1Token, amount));
         emit WithdrawalInitiated(msg.sender, recipient, l1Token, amount, messageId);
     }
 

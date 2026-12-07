@@ -82,6 +82,7 @@ contract DomainToDomainTest is DomainTestBase {
         _registerDomain(hub, CHAIN_B, VALIDATOR_KEY);
         spokeA = new DomainSpoke(CHAIN_A, block.chainid, address(hub));
         spokeB = new DomainSpoke(CHAIN_B, block.chainid, address(hub));
+        _deployEncryptionPrecompile();
 
         // Application: an independent bridge pair per domain, sharing the L1 token.
         l1BridgeA = new L1Bridge(hub, CHAIN_A);
@@ -237,7 +238,7 @@ contract DomainToDomainTest is DomainTestBase {
         returns (MessageLib.DomainMessage memory message, bytes32 anchor)
     {
         vm.prank(sender);
-        domainBridgeA.bridgeToL1(recipient, address(token), amount, TEST_SALT);
+        domainBridgeA.bridgeToL1(recipient, address(token), amount);
 
         uint256 nonce = _domainANonce++;
         anchor = _attestBatch(hub, spokeA, VALIDATOR_KEY);

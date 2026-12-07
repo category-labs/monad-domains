@@ -48,7 +48,7 @@ contract NativeRoutingTest is DomainTestBase {
         spokeA = new DomainSpoke(A, L1, address(hub));
         spokeB = new DomainSpoke(B, L1, address(hub));
         receiver = new CrossDomainReceiver(address(spokeB), A, alice);
-        precompile = _installEncryptionPrecompile();
+        precompile = _deployEncryptionPrecompile();
         // Spoke A learns B's and C's keys from the hub before it can seal to them.
         _deliverEncryptionPubKey(hub, spokeA, B);
         _deliverEncryptionPubKey(hub, spokeA, C);
@@ -84,7 +84,7 @@ contract NativeRoutingTest is DomainTestBase {
         vm.recordLogs();
         vm.chainId(spoke.DOMAIN_CHAIN_ID());
         vm.prank(alice);
-        bytes32 id = spoke.sendDomainMessage(destination, target, data, TEST_SALT);
+        bytes32 id = spoke.sendDomainMessage(destination, target, data);
         vm.chainId(L1);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         message = abi.decode(abi.decode(logs[0].data, (bytes)), (MessageLib.DomainMessage));
@@ -195,6 +195,7 @@ contract NativeRoutingTest is DomainTestBase {
         assertEq(message.from, alice);
         assertEq(message.to, address(receiver));
         assertEq(message.data, hex"aa");
+        assertEq(message.salt, TEST_SALT, "salted by the precompile");
         assertEq(precompile.seals(), 0, "nothing is sealed for the L1");
     }
 
@@ -202,12 +203,12 @@ contract NativeRoutingTest is DomainTestBase {
         vm.chainId(A);
         vm.startPrank(alice);
         vm.expectRevert(IDomainSpoke.SameDomain.selector);
-        spokeA.sendDomainMessage(A, address(receiver), hex"", TEST_SALT);
+        spokeA.sendDomainMessage(A, address(receiver), hex"");
         vm.expectRevert(IDomainAccessControl.ZeroAddress.selector);
-        spokeA.sendDomainMessage(B, address(0), hex"", TEST_SALT);
+        spokeA.sendDomainMessage(B, address(0), hex"");
         // Spoke A holds no key for domain 1234.
         vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionPubKey.selector, uint64(1234)));
-        spokeA.sendDomainMessage(1234, address(receiver), hex"", TEST_SALT);
+        spokeA.sendDomainMessage(1234, address(receiver), hex"");
         vm.stopPrank();
         vm.chainId(L1);
         assertEq(spokeA.domainMessageCount(), 0);

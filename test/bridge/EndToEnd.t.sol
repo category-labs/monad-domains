@@ -35,6 +35,7 @@ contract DepositEndToEndTest is DomainTestBase {
         // Protocol: hub on the L1, spoke for the domain, domain registered.
         hub = _deployHub(address(this));
         spoke = new DomainSpoke(CHAIN_ID, block.chainid, address(hub));
+        _deployEncryptionPrecompile();
         _registerDomain(hub, CHAIN_ID, VALIDATOR_KEY);
 
         // Application: bridge pair wired to each other.
@@ -118,7 +119,7 @@ contract DepositEndToEndTest is DomainTestBase {
 
         // 2. Withdrawal: bob burns 40, sending them to carol on the L1.
         vm.prank(bob);
-        domainBridge.bridgeToL1(carol, address(token), 40 ether, TEST_SALT);
+        domainBridge.bridgeToL1(carol, address(token), 40 ether);
 
         // 3. The validator attests the batch at the next checkpoint: anchor recorded on the L1.
         bytes32[] memory leaves = _pendingLeaves(spoke);
@@ -152,9 +153,9 @@ contract DepositEndToEndTest is DomainTestBase {
 
         // Three withdrawals land in the same checkpoint (odd leaf count).
         vm.startPrank(bob);
-        domainBridge.bridgeToL1(bob, address(token), 10 ether, TEST_SALT);
-        domainBridge.bridgeToL1(carol, address(token), 20 ether, TEST_SALT);
-        domainBridge.bridgeToL1(bob, address(token), 30 ether, TEST_SALT);
+        domainBridge.bridgeToL1(bob, address(token), 10 ether);
+        domainBridge.bridgeToL1(carol, address(token), 20 ether);
+        domainBridge.bridgeToL1(bob, address(token), 30 ether);
         vm.stopPrank();
 
         bytes32[] memory leaves = _pendingLeaves(spoke);

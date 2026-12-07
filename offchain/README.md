@@ -101,7 +101,7 @@ domains in one service.
 
 ## Domain messages
 
-All domain-origin operations use `spoke.sendDomainMessage(destinationChainId, to, data, salt)`.
+All domain-origin operations use `spoke.sendDomainMessage(destinationChainId, to, data)`.
 The destination chain ID selects L1 application execution or native forwarding to
 another domain. The spoke stores every message id by nonce; a checkpoint anchors the nonce
 range recorded since the previous checkpoint, so a batch is identified by the two attested
@@ -111,8 +111,8 @@ Every domain-bound message is sealed on chain: the spoke hands
 `encodePlaintext(msg.sender, to, data)` to the execution client's encryption precompile, which
 seals it to the destination's encryption public key bound to the source domain, the destination and the
 envelope's nonce. The envelope names neither sender nor target and carries
-no salt: the ciphertext already hides its content, so `salt` is ignored for a domain destination
-and only an L1 destination needs one. The hub forwards the envelope as an
+no salt, as the ciphertext already hides its content; an envelope to the L1 gets its salt from the
+same precompile. The hub forwards the envelope as an
 `EncryptedMessageRecorded` delivery carrying only the ciphertext, which the destination client
 opens into `(from, to, data)` before deriving the system transaction. A
 spoke learns another domain's key through `hub.sendEncryptionPubKey(domainChainId, keyChainId)`,
