@@ -63,16 +63,26 @@ library MessageLib {
     /// @notice Delivery hash binds the authenticated origin, the destination domain, target,
     /// payload and queue nonce.
     function hashMessage(Message memory message) internal pure returns (bytes32) {
-        return keccak256(
-            abi.encodePacked(
-                message.sourceChainId,
-                message.destinationChainId,
-                message.from,
-                message.to,
-                keccak256(message.data),
-                message.nonce
-            )
-        );
+        return hashMessage({
+            sourceChainId: message.sourceChainId,
+            destinationChainId: message.destinationChainId,
+            from: message.from,
+            to: message.to,
+            data: message.data,
+            nonce: message.nonce
+        });
+    }
+
+    /// @notice Computes the delivery hash from the fields the hub records.
+    function hashMessage(
+        uint64 sourceChainId,
+        uint64 destinationChainId,
+        address from,
+        address to,
+        bytes memory data,
+        uint256 nonce
+    ) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(sourceChainId, destinationChainId, from, to, keccak256(data), nonce));
     }
 
     /// @notice Encodes the token bridge payload placed in `Message.data`. The recipient

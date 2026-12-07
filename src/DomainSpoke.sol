@@ -150,7 +150,7 @@ contract DomainSpoke is IDomainSpoke {
         emit L1MessageRelayed(messageHash, message.sourceChainId, message.from, message.to, nonce, success);
     }
 
-    function retryL1Message(MessageLib.Message calldata message) external {
+    function retryL1Message(MessageLib.Message memory message) external {
         bytes32 messageHash = MessageLib.hashMessage(message);
         require(failedL1Messages[messageHash], NotFailedMessage());
         delete failedL1Messages[messageHash];
