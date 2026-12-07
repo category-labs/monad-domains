@@ -30,9 +30,10 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Hub address bound into every outbound message ID.
     address public immutable HUB;
 
-    // Storage layout: the domain RPC reads `policyOwners` (slot 2) and `logReaders` (slot 6)
-    // and the encryption precompile reads `encryptionPubKeys` (slot 7) directly from state, so
-    // these declarations must not be reordered.
+    // Storage layout: the domain RPC reads `policyOwners` (slot 2) and `logReaders` (slot 6),
+    // the encryption precompile reads `encryptionPubKeys` (slot 7) and the execution client
+    // reads `allowlists` (slot 8) and `allowlistEnforced` (slot 9) directly from state, so these
+    // declarations must not be reordered.
 
     /// @notice Number of domain-origin messages recorded so far; the nonce the next one gets.
     uint256 public domainMessageCount;
@@ -53,6 +54,12 @@ contract DomainSpoke is IDomainSpoke {
     mapping(address target => mapping(address reader => bool allowed)) public logReaders;
     /// @notice Encryption public key of each other domain, as the hub last sent it.
     mapping(uint64 domainChainId => bytes32 encryptionPubKey) public encryptionPubKeys;
+    /// @notice Accounts on each allowlist, as the hub's updates left them.
+    mapping(MessageLib.Allowlist list => mapping(address account => bool allowed)) public allowlists;
+    /// @notice Whether each allowlist is enforced; one that is not admits every account.
+    mapping(MessageLib.Allowlist list => bool enforced) public allowlistEnforced;
+    /// @notice Minimum nonce the next allowlist update may carry.
+    uint256 public nextAllowlistNonce;
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = policyOwners[target];
@@ -145,6 +152,10 @@ contract DomainSpoke is IDomainSpoke {
         return ok && LowLevelCall.returnDataSize() == 32 && uint256(verdict) == 1;
     }
 
+    function isAllowed(MessageLib.Allowlist list, address account) external view returns (bool) {
+        return !allowlistEnforced[list] || allowlists[list][account];
+    }
+
     // ---------------------------------------------------------------------
     // Delivery of L1 messages (protocol system transactions)
     // ---------------------------------------------------------------------
@@ -201,14 +212,33 @@ contract DomainSpoke is IDomainSpoke {
     // Hub messages to this spoke
     // ---------------------------------------------------------------------
 
-    /// @notice Stores an encryption public key the hub sent. Reached only through this spoke's own
-    /// delivery of a message whose source is the L1 and whose sender is the hub.
+    /// @notice Stores an encryption public key or applies an allowlist update the hub sent.
+    /// Reached only through this spoke's own delivery of a message whose source is the L1 and
+    /// whose sender is the hub.
     function onDomainMessage(uint64 sourceChainId, address from, bytes calldata data) external {
         require(msg.sender == address(this), Unauthorized(msg.sender));
         require(sourceChainId == L1_CHAIN_ID && from == HUB, NotFromHub());
-        (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
-        encryptionPubKeys[domainChainId] = encryptionPubKey;
-        emit EncryptionPubKeySet(domainChainId, encryptionPubKey);
+        if (MessageLib.isAllowlistUpdate(data)) {
+            _updateAllowlist(MessageLib.decodeAllowlistUpdate(data));
+        } else {
+            (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
+            encryptionPubKeys[domainChainId] = encryptionPubKey;
+            emit EncryptionPubKeySet(domainChainId, encryptionPubKey);
+        }
+    }
+
+    /// @dev A failed delivery can be retried after later updates were applied, so an update
+    /// older than the last applied one is rejected instead of undoing them.
+    function _updateAllowlist(MessageLib.AllowlistUpdate memory update) internal {
+        uint256 nextNonce = nextAllowlistNonce;
+        require(update.nonce >= nextNonce, StaleAllowlistUpdate(nextNonce));
+        nextAllowlistNonce = update.nonce + 1;
+        allowlistEnforced[update.list] = update.enforced;
+        mapping(address account => bool allowed) storage list = allowlists[update.list];
+        for (uint256 i = 0; i < update.accounts.length; i++) {
+            list[update.accounts[i]] = update.allowed;
+        }
+        emit AllowlistUpdated(update.list, update.nonce, update.enforced, update.accounts, update.allowed);
     }
 
     // ---------------------------------------------------------------------

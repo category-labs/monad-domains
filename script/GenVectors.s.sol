@@ -9,9 +9,9 @@ import {MerkleTreeLib} from "../test/helpers/MerkleTreeLib.sol";
 import {DomainHub} from "../src/DomainHub.sol";
 
 /// @notice Prints the conformance vectors `offchain/test/conformance.test.ts` pins: message
-/// hashes, merkle roots and proofs, the domain message ID and EIP-712 state transition
-/// digest of a hub deployed at a known chain id, and the slot of an input queue's state. Run
-/// with `forge script script/GenVectors.s.sol`.
+/// hashes, merkle roots and proofs, the domain message ID and the EIP-712 state transition and
+/// allowlist update digests of a hub deployed at a known chain id, and the slot of an input
+/// queue's state. Run with `forge script script/GenVectors.s.sol`.
 contract GenVectors is Script {
     uint64 internal constant VECTOR_CHAIN_ID = 31337;
     uint64 internal constant VECTOR_DOMAIN = 7777;
@@ -96,6 +96,18 @@ contract GenVectors is Script {
         // Payload of the hub's encryption public key message.
         console.log("keccak256(encodeEncryptionPubKey(8888, keccak256('encryption public key')))");
         console.logBytes32(keccak256(MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"))));
+
+        // Payload and EIP-712 digest of an allowlist update.
+        address[] memory accounts = new address[](2);
+        accounts[0] = address(0x1000);
+        accounts[1] = address(0x2000);
+        MessageLib.AllowlistUpdate memory update = MessageLib.AllowlistUpdate({
+            nonce: 3, list: MessageLib.Allowlist.Deployers, enforced: true, accounts: accounts, allowed: false
+        });
+        console.log("keccak256(encodeAllowlistUpdate(3, Deployers, true, [0x1000, 0x2000], false))");
+        console.logBytes32(keccak256(MessageLib.encodeAllowlistUpdate(update)));
+        console.log("allowlistUpdateDigest of that update for domain", VECTOR_DOMAIN);
+        console.logBytes32(hub.allowlistUpdateDigest(VECTOR_DOMAIN, update));
 
         // Slot of the state word of a domain's input queue.
         console.log("input queue state slot of domain", VECTOR_DOMAIN);

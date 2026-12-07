@@ -26,6 +26,10 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     bytes32 public constant STATE_TRANSITION_TYPEHASH = keccak256(
         "StateTransition(uint64 domainChainId,uint256 stateNonce,uint64 domainBlockNumber,bytes32 newBlockHash,bytes32 domainAnchor)"
     );
+    /// @notice EIP-712 type of the digest a validator signs to approve an allowlist update.
+    bytes32 public constant ALLOWLIST_UPDATE_TYPEHASH = keccak256(
+        "AllowlistUpdate(uint64 domainChainId,uint256 nonce,uint8 list,bool enforced,address[] accounts,bool allowed)"
+    );
     /// @notice Length of an X25519 public key: the only accepted encryption public key encoding.
     uint256 public constant ENCRYPTION_PUB_KEY_LENGTH = 32;
     /// @notice Price of one unit of domain gas, in wei; mirrored by the execution client.
@@ -96,6 +100,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     /// @dev Paying a fee only adds to this: the recipient is not called until `withdrawFees`, so
     /// it cannot make a sequencing or message call revert.
     mapping(uint64 domainChainId => uint256 fees) public accruedFees;
+    /// @notice Number of allowlist updates sent to each domain; the nonce the next one must carry.
+    mapping(uint64 domainChainId => uint256 nonce) public allowlistNonces;
 
     constructor() EIP712("MonadDomainHub", "1") {
         // Runtime `SLOTNUM PUSH0 MSTORE PUSH1 32 PUSH0 RETURN` behind the init code that
@@ -374,7 +380,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) external payable {
         bytes memory encryptionPubKey = _configs[keyChainId].encryptionPubKey;
         require(encryptionPubKey.length != 0, NoEncryptionPubKey(keyChainId));
-        // The hub itself is the sender, which is how the spoke recognizes a key message.
+        // The hub itself is the sender, which is how the spoke recognizes the hub's own messages.
         _sendL1Message(
             domainChainId,
             SafeCast.toUint64(block.chainid),
@@ -457,6 +463,62 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function l1MessageCounts(uint64 domainChainId) external view returns (uint256) {
         return InputQueue.loadState(InputQueue.base(domainChainId)).messageCount;
+    }
+
+    // ---------------------------------------------------------------------
+    // Allowlists: updated by a quorum of the domain's validators
+    // ---------------------------------------------------------------------
+
+    function allowlistUpdateDigest(uint64 domainChainId, MessageLib.AllowlistUpdate calldata update)
+        public
+        view
+        returns (bytes32)
+    {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(
+                    ALLOWLIST_UPDATE_TYPEHASH,
+                    domainChainId,
+                    update.nonce,
+                    update.list,
+                    update.enforced,
+                    keccak256(abi.encodePacked(update.accounts)),
+                    update.allowed
+                )
+            )
+        );
+    }
+
+    function updateAllowlist(
+        uint64 domainChainId,
+        MessageLib.AllowlistUpdate calldata update,
+        bytes[] calldata signatures
+    ) external payable {
+        DomainConfig storage config = _configs[domainChainId];
+        uint256 quorum = config.quorum;
+        require(quorum != 0, DomainNotRegistered(domainChainId));
+        uint256 nonce = allowlistNonces[domainChainId]++;
+        require(update.nonce == nonce, AllowlistNonceMismatch(nonce));
+        require(signatures.length >= quorum, QuorumNotReached(quorum));
+
+        bytes32 digest = allowlistUpdateDigest(domainChainId, update);
+        address previous;
+        for (uint256 i = 0; i < signatures.length; i++) {
+            address signer = ECDSA.recoverCalldata(digest, signatures[i]);
+            require(config.isValidator[signer], NotValidator(signer));
+            // Ascending signers are distinct.
+            require(signer > previous, SignersNotAscending());
+            previous = signer;
+        }
+
+        _sendL1Message(
+            domainChainId,
+            SafeCast.toUint64(block.chainid),
+            address(this),
+            DOMAIN_SPOKE,
+            MessageLib.encodeAllowlistUpdate(update),
+            msg.value
+        );
     }
 
     // ---------------------------------------------------------------------

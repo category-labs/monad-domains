@@ -92,6 +92,32 @@ library MessageLib {
         return abi.encode(recipient, l1Token, amount);
     }
 
+    /// @notice First word of the hub's allowlist update message to a spoke. Above every chain id,
+    /// so the payload cannot be read as an encryption public key message, which starts with one.
+    uint256 internal constant ALLOWLIST_UPDATE_TAG = 1 << 64;
+
+    /// @notice The allowlists a domain's validators maintain on its spoke: the accounts whose
+    /// transactions the domain executes, and the accounts whose transactions may create
+    /// contracts.
+    enum Allowlist {
+        Senders,
+        Deployers
+    }
+
+    /// @notice One change to an allowlist: what the domain's validators sign and the hub sends
+    /// to the spoke.
+    struct AllowlistUpdate {
+        /// @dev Position in the domain's sequence of updates.
+        uint256 nonce;
+        Allowlist list;
+        /// @dev Whether the list is enforced from this update on; a list that is not admits
+        /// every account.
+        bool enforced;
+        address[] accounts;
+        /// @dev Whether `accounts` are added to the list or removed from it.
+        bool allowed;
+    }
+
     /// @notice Encodes the payload of the hub's encryption public key message to a spoke: the
     /// domain a key belongs to and the key.
     function encodeEncryptionPubKey(uint64 domainChainId, bytes32 encryptionPubKey)
@@ -109,6 +135,21 @@ library MessageLib {
         returns (uint64 domainChainId, bytes32 encryptionPubKey)
     {
         (domainChainId, encryptionPubKey) = abi.decode(data, (uint64, bytes32));
+    }
+
+    /// @notice Encodes the payload of the hub's allowlist update message to a spoke.
+    function encodeAllowlistUpdate(AllowlistUpdate memory update) internal pure returns (bytes memory) {
+        return abi.encode(ALLOWLIST_UPDATE_TAG, update);
+    }
+
+    /// @notice Whether a payload the hub sent to a spoke is an allowlist update.
+    function isAllowlistUpdate(bytes calldata data) internal pure returns (bool) {
+        return uint256(bytes32(data)) == ALLOWLIST_UPDATE_TAG;
+    }
+
+    /// @notice Decodes a payload produced by `encodeAllowlistUpdate`.
+    function decodeAllowlistUpdate(bytes memory data) internal pure returns (AllowlistUpdate memory update) {
+        (, update) = abi.decode(data, (uint256, AllowlistUpdate));
     }
 
     /// @notice Decodes a token bridge payload produced by `encodeTransfer`.

@@ -96,6 +96,35 @@ export function decodeEncryptionPubKey(data: Hex): { domainChainId: bigint; encr
   return { domainChainId, encryptionPubKey };
 }
 
+/** Mirrors `MessageLib.Allowlist`. */
+export const Allowlist = { Senders: 0, Deployers: 1 } as const;
+
+/** Mirrors `MessageLib.AllowlistUpdate`: one change to an allowlist, as the domain's validators sign it. */
+export interface AllowlistUpdate {
+  nonce: bigint;
+  list: number;
+  enforced: boolean;
+  accounts: readonly Address[];
+  allowed: boolean;
+}
+
+/** Mirrors `MessageLib.ALLOWLIST_UPDATE_TAG`: the first word of an allowlist update payload. */
+export const ALLOWLIST_UPDATE_TAG = 1n << 64n;
+
+const ALLOWLIST_UPDATE_PARAMS = parseAbiParameters(
+  "uint256 tag, (uint256 nonce, uint8 list, bool enforced, address[] accounts, bool allowed) update",
+);
+
+/** Mirrors `MessageLib.encodeAllowlistUpdate`: the payload of the hub's allowlist update message to a spoke. */
+export function encodeAllowlistUpdate(update: AllowlistUpdate): Hex {
+  return encodeAbiParameters(ALLOWLIST_UPDATE_PARAMS, [ALLOWLIST_UPDATE_TAG, update]);
+}
+
+/** Mirrors `MessageLib.decodeAllowlistUpdate`. */
+export function decodeAllowlistUpdate(data: Hex): AllowlistUpdate {
+  return decodeAbiParameters(ALLOWLIST_UPDATE_PARAMS, data)[1];
+}
+
 /**
  * The delivery a forwarded envelope becomes on its destination, under the nonce the destination
  * queue assigned. The envelope is sealed, so the caller supplies the plaintext.

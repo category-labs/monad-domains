@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma solidity ^0.8.24;
+
+import {IDomainHub, IDomainSpoke, DOMAIN_SPOKE} from "../src/interfaces/IDomain.sol";
+import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
+import {IDomainMessageReceiver} from "../src/interfaces/IDomainMessageReceiver.sol";
+import {MessageLib} from "../src/libraries/MessageLib.sol";
+import {DomainHub} from "../src/DomainHub.sol";
+import {DomainSpoke} from "../src/DomainSpoke.sol";
+import {DomainTestBase} from "./helpers/DomainTestBase.sol";
+
+/// @notice The domain allowlists: a quorum of validators approves an update on the hub, which
+/// sends it to the spoke as a message of its own.
+/// forge-config: default.isolate = false
+contract DomainAllowlistTest is DomainTestBase {
+    uint64 internal constant CHAIN_ID = 7777;
+
+    // Validator private keys of the registered set; the quorum is two.
+    uint256 internal constant K1 = 0xA11CE;
+    uint256 internal constant K2 = 0xB0B;
+    uint256 internal constant K3 = 0xC0DE;
+
+    MessageLib.Allowlist internal constant SENDERS = MessageLib.Allowlist.Senders;
+    MessageLib.Allowlist internal constant DEPLOYERS = MessageLib.Allowlist.Deployers;
+
+    DomainHub internal hub;
+    DomainSpoke internal spoke;
+
+    address internal alice = makeAddr("alice");
+    address internal bob = makeAddr("bob");
+    address internal stranger = makeAddr("stranger");
+
+    function setUp() public {
+        hub = _deployHub(address(this));
+        _registerDomain(hub, CHAIN_ID, _keys(K1, K2, K3), 2);
+        spoke = new DomainSpoke(CHAIN_ID, block.chainid, address(hub));
+        vm.deal(stranger, 100 ether);
+    }
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
+    function _accounts(address a) internal pure returns (address[] memory accounts) {
+        accounts = new address[](1);
+        accounts[0] = a;
+    }
+
+    function _accounts(address a, address b) internal pure returns (address[] memory accounts) {
+        accounts = new address[](2);
+        accounts[0] = a;
+        accounts[1] = b;
+    }
+
+    /// @dev An update at the hub's next allowlist nonce.
+    function _update(MessageLib.Allowlist list, bool enforced, address[] memory accounts, bool allowed)
+        internal
+        view
+        returns (MessageLib.AllowlistUpdate memory)
+    {
+        return MessageLib.AllowlistUpdate({
+            nonce: hub.allowlistNonces(CHAIN_ID), list: list, enforced: enforced, accounts: accounts, allowed: allowed
+        });
+    }
+
+    /// @dev Signatures of `keys` over `update` for `chainId`, ordered by signer address.
+    function _sign(uint64 chainId, MessageLib.AllowlistUpdate memory update, uint256[] memory keys)
+        internal
+        view
+        returns (bytes[] memory signatures)
+    {
+        for (uint256 i = 1; i < keys.length; i++) {
+            for (uint256 j = i; j > 0 && vm.addr(keys[j - 1]) > vm.addr(keys[j]); j--) {
+                (keys[j - 1], keys[j]) = (keys[j], keys[j - 1]);
+            }
+        }
+        bytes32 digest = hub.allowlistUpdateDigest(chainId, update);
+        signatures = new bytes[](keys.length);
+        for (uint256 i = 0; i < keys.length; i++) {
+            (uint8 v, bytes32 r, bytes32 s) = vm.sign(keys[i], digest);
+            signatures[i] = abi.encodePacked(r, s, v);
+        }
+    }
+
+    /// @dev Sends `update` through the hub with a quorum of signatures and a delivery fee, and
+    /// returns the delivery the client derives from it. The test's spoke stands in for the one
+    /// at `DOMAIN_SPOKE`.
+    function _send(MessageLib.AllowlistUpdate memory update) internal returns (MessageLib.Message memory) {
+        uint256 nonce = hub.l1MessageCounts(CHAIN_ID);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, _sign(CHAIN_ID, update, _keys(K1, K2)));
+        return MessageLib.Message({
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: address(hub),
+            to: address(spoke),
+            data: MessageLib.encodeAllowlistUpdate(update),
+            nonce: nonce
+        });
+    }
+
+    function _deliver(MessageLib.Message memory message) internal {
+        vm.prank(spoke.SYSTEM_RELAYER());
+        spoke.relayL1Message(message);
+        assertFalse(spoke.failedL1Messages(MessageLib.hashMessage(message)), "delivery failed");
+    }
+
+    function _apply(MessageLib.Allowlist list, bool enforced, address[] memory accounts, bool allowed) internal {
+        _deliver(_send(_update(list, enforced, accounts, allowed)));
+    }
+
+    // ---------------------------------------------------------------------
+    // Hub: approving an update
+    // ---------------------------------------------------------------------
+
+    function test_updateAllowlist_recordsAHubMessageToTheSpoke() public {
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice, bob), true);
+        bytes memory data = MessageLib.encodeAllowlistUpdate(update);
+        bytes[] memory signatures = _sign(CHAIN_ID, update, _keys(K1, K3));
+        uint256 fee = DELIVERY_FEE;
+        bytes32 messageHash = MessageLib.hashMessage(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: address(hub),
+                to: DOMAIN_SPOKE,
+                data: data,
+                nonce: 0
+            })
+        );
+
+        vm.expectEmit(address(hub));
+        emit IDomainHub.L1MessageRecorded(
+            CHAIN_ID, uint64(block.chainid), address(hub), DOMAIN_SPOKE, data, 0, fee, messageHash
+        );
+        vm.prank(stranger); // anyone may submit the signatures, paying the delivery
+        hub.updateAllowlist{value: fee}(CHAIN_ID, update, signatures);
+        assertEq(hub.allowlistNonces(CHAIN_ID), 1);
+        assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
+        assertEq(hub.accruedFees(CHAIN_ID), fee);
+    }
+
+    function test_updateAllowlist_acceptsMoreSignaturesThanTheQuorum() public {
+        MessageLib.AllowlistUpdate memory update = _update(DEPLOYERS, true, _accounts(alice), true);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, _sign(CHAIN_ID, update, _keys(K1, K2, K3)));
+        assertEq(hub.allowlistNonces(CHAIN_ID), 1);
+    }
+
+    function test_updateAllowlist_rejectsFewerSignaturesThanTheQuorum() public {
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice), true);
+        bytes[] memory signatures = _sign(CHAIN_ID, update, _keys(K1));
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.QuorumNotReached.selector, 2));
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.QuorumNotReached.selector, 2));
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, new bytes[](0));
+    }
+
+    function test_updateAllowlist_rejectsRepeatedAndUnorderedSigners() public {
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice), true);
+        bytes[] memory signatures = _sign(CHAIN_ID, update, _keys(K1, K2));
+
+        bytes[] memory repeated = new bytes[](2);
+        repeated[0] = signatures[0];
+        repeated[1] = signatures[0];
+        vm.expectRevert(IDomainHub.SignersNotAscending.selector);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, repeated);
+
+        bytes[] memory unordered = new bytes[](2);
+        unordered[0] = signatures[1];
+        unordered[1] = signatures[0];
+        vm.expectRevert(IDomainHub.SignersNotAscending.selector);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, unordered);
+    }
+
+    function test_updateAllowlist_rejectsANonValidatorSigner() public {
+        uint256 outsider = 0xBAD;
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice), true);
+        bytes[] memory signatures = _sign(CHAIN_ID, update, _keys(K1, outsider));
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.NotValidator.selector, vm.addr(outsider)));
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+    }
+
+    function test_updateAllowlist_rejectsSignaturesOverAnotherUpdate() public {
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice), true);
+        bytes[] memory signatures = _sign(CHAIN_ID, update, _keys(K1, K2));
+
+        // Each field the validators signed is bound: the signatures recover to other accounts.
+        update.accounts = _accounts(bob);
+        vm.expectPartialRevert(IDomainHub.NotValidator.selector);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+        update.accounts = _accounts(alice);
+
+        update.list = DEPLOYERS;
+        vm.expectPartialRevert(IDomainHub.NotValidator.selector);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+        update.list = SENDERS;
+
+        update.enforced = false;
+        vm.expectPartialRevert(IDomainHub.NotValidator.selector);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+        update.enforced = true;
+
+        update.allowed = false;
+        vm.expectPartialRevert(IDomainHub.NotValidator.selector);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+        update.allowed = true;
+
+        // Nor do they approve the same update for another domain with the same validators.
+        _registerDomain(hub, 8888, _keys(K1, K2, K3), 2);
+        vm.expectPartialRevert(IDomainHub.NotValidator.selector);
+        hub.updateAllowlist{value: DELIVERY_FEE}(8888, update, signatures);
+
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+    }
+
+    function test_updateAllowlist_rejectsAWrongNonceAndAReplay() public {
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice), true);
+        update.nonce = 1;
+        bytes[] memory early = _sign(CHAIN_ID, update, _keys(K1, K2));
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.AllowlistNonceMismatch.selector, 0));
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, early);
+
+        update.nonce = 0;
+        bytes[] memory signatures = _sign(CHAIN_ID, update, _keys(K1, K2));
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.AllowlistNonceMismatch.selector, 1));
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
+        assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
+    }
+
+    function test_updateAllowlist_rejectsAnUnregisteredDomain() public {
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice), true);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
+        hub.updateAllowlist{value: DELIVERY_FEE}(9999, update, new bytes[](0));
+    }
+
+    function test_updateAllowlist_rejectsAFeeBelowTheMinimum() public {
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice, bob), true);
+        bytes[] memory signatures = _sign(CHAIN_ID, update, _keys(K1, K2));
+        uint256 minimum = hub.minDeliveryFee(MessageLib.encodeAllowlistUpdate(update).length);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
+        hub.updateAllowlist{value: minimum - 1}(CHAIN_ID, update, signatures);
+        assertEq(hub.allowlistNonces(CHAIN_ID), 0);
+        hub.updateAllowlist{value: minimum}(CHAIN_ID, update, signatures);
+    }
+
+    function test_allowlistUpdateDigest_isTheEIP712Digest() public view {
+        MessageLib.AllowlistUpdate memory update = MessageLib.AllowlistUpdate({
+            nonce: 3, list: DEPLOYERS, enforced: true, accounts: _accounts(alice, bob), allowed: false
+        });
+        bytes32 structHash = keccak256(
+            abi.encode(
+                keccak256(
+                    "AllowlistUpdate(uint64 domainChainId,uint256 nonce,uint8 list,bool enforced,address[] accounts,bool allowed)"
+                ),
+                CHAIN_ID,
+                uint256(3),
+                uint8(1),
+                true,
+                keccak256(abi.encode(alice, bob)),
+                false
+            )
+        );
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256("MonadDomainHub"),
+                keccak256("1"),
+                block.chainid,
+                address(hub)
+            )
+        );
+        assertEq(
+            hub.allowlistUpdateDigest(CHAIN_ID, update),
+            keccak256(abi.encodePacked("\x19\x01", domainSeparator, structHash))
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // Spoke: applying an update
+    // ---------------------------------------------------------------------
+
+    function test_allowlistUpdate_isAppliedFromAHubDelivery() public {
+        assertTrue(spoke.isAllowed(SENDERS, stranger));
+
+        MessageLib.AllowlistUpdate memory update = _update(SENDERS, true, _accounts(alice, bob), true);
+        MessageLib.Message memory message = _send(update);
+        vm.expectEmit(address(spoke));
+        emit IDomainAccessControl.AllowlistUpdated(SENDERS, 0, true, update.accounts, true);
+        _deliver(message);
+
+        assertTrue(spoke.allowlistEnforced(SENDERS));
+        assertTrue(spoke.allowlists(SENDERS, alice));
+        assertTrue(spoke.allowlists(SENDERS, bob));
+        assertEq(spoke.nextAllowlistNonce(), 1);
+        assertTrue(spoke.isAllowed(SENDERS, alice));
+        assertFalse(spoke.isAllowed(SENDERS, stranger));
+    }
+
+    function test_allowlistUpdate_removesAccountsAndLiftsEnforcement() public {
+        _apply(SENDERS, true, _accounts(alice, bob), true);
+
+        _apply(SENDERS, true, _accounts(bob), false);
+        assertTrue(spoke.isAllowed(SENDERS, alice));
+        assertFalse(spoke.isAllowed(SENDERS, bob));
+
+        // A list that is not enforced admits everyone and keeps its entries.
+        _apply(SENDERS, false, new address[](0), false);
+        assertTrue(spoke.isAllowed(SENDERS, bob));
+        assertTrue(spoke.allowlists(SENDERS, alice));
+        assertFalse(spoke.allowlists(SENDERS, bob));
+        assertEq(spoke.nextAllowlistNonce(), 3);
+    }
+
+    function test_allowlists_areIndependent() public {
+        _apply(SENDERS, true, _accounts(alice, bob), true);
+        _apply(DEPLOYERS, true, _accounts(alice), true);
+
+        assertTrue(spoke.isAllowed(DEPLOYERS, alice));
+        assertFalse(spoke.isAllowed(DEPLOYERS, bob));
+        assertTrue(spoke.isAllowed(SENDERS, bob));
+
+        _apply(SENDERS, false, new address[](0), false);
+        assertTrue(spoke.allowlistEnforced(DEPLOYERS));
+        assertFalse(spoke.isAllowed(DEPLOYERS, bob));
+    }
+
+    function test_allowlistUpdate_isAppliedOnlyFromAHubDelivery() public {
+        bytes memory data = MessageLib.encodeAllowlistUpdate(_update(SENDERS, true, _accounts(alice), true));
+
+        vm.prank(address(hub));
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, address(hub)));
+        spoke.onDomainMessage(uint64(block.chainid), address(hub), data);
+
+        MessageLib.Message memory fromAlice = MessageLib.Message({
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: alice,
+            to: address(spoke),
+            data: data,
+            nonce: 0
+        });
+        vm.prank(spoke.SYSTEM_RELAYER());
+        spoke.relayL1Message(fromAlice);
+        assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(fromAlice)));
+        assertFalse(spoke.allowlistEnforced(SENDERS));
+        assertEq(spoke.nextAllowlistNonce(), 0);
+    }
+
+    function test_malformedAllowlistUpdateFromTheHubChangesNothing() public {
+        MessageLib.Message memory message = MessageLib.Message({
+            sourceChainId: uint64(block.chainid),
+            destinationChainId: CHAIN_ID,
+            from: address(hub),
+            to: address(spoke),
+            data: abi.encode(MessageLib.ALLOWLIST_UPDATE_TAG, uint256(0x40), uint256(0), uint256(2)),
+            nonce: 0
+        });
+        vm.prank(spoke.SYSTEM_RELAYER());
+        spoke.relayL1Message(message);
+        assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
+        assertEq(spoke.nextAllowlistNonce(), 0);
+        assertEq(spoke.encryptionPubKeys(0), bytes32(0));
+    }
+
+    function test_failedAllowlistUpdateIsRetryable() public {
+        MessageLib.Message memory message = _send(_update(SENDERS, true, _accounts(alice), true));
+        vm.prank(spoke.SYSTEM_RELAYER());
+        spoke.relayL1Message{gas: 100_000}(message);
+        assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
+        assertFalse(spoke.allowlistEnforced(SENDERS));
+
+        vm.prank(stranger);
+        spoke.retryL1Message(message);
+        assertTrue(spoke.isAllowed(SENDERS, alice));
+        assertFalse(spoke.isAllowed(SENDERS, stranger));
+    }
+
+    function test_staleAllowlistUpdateCannotBeRetried() public {
+        MessageLib.Message memory add = _send(_update(SENDERS, true, _accounts(alice), true));
+        MessageLib.Message memory remove = _send(_update(SENDERS, true, _accounts(alice), false));
+
+        vm.prank(spoke.SYSTEM_RELAYER());
+        spoke.relayL1Message{gas: 100_000}(add);
+        assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(add)));
+        _deliver(remove);
+        assertEq(spoke.nextAllowlistNonce(), 2);
+
+        // Retrying the older update would put alice back on the list.
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IDomainSpoke.WrappedError.selector,
+                address(spoke),
+                IDomainMessageReceiver.onDomainMessage.selector,
+                abi.encodeWithSelector(IDomainAccessControl.StaleAllowlistUpdate.selector, 2),
+                abi.encodeWithSelector(IDomainSpoke.RetryFailed.selector)
+            )
+        );
+        spoke.retryL1Message(add);
+        assertFalse(spoke.allowlists(SENDERS, alice));
+    }
+
+    /// @dev The execution client reads these words directly from state. The slots are the
+    /// vector its tests pin.
+    function test_allowlistStorageSlots() public {
+        bytes32 senders = 0x5eff886ea0ce6ca488a3d6e336d6c0f75f46d19b42c06ce5ee98e42c96d256c7;
+        bytes32 deployers = 0xad67d757c34507f157cacfa2e3153e9f260a2244f30428821be7be64587ac55f;
+        bytes32 sendersEnforced = 0xec8156718a8372b1db44bb411437d0870f3e3790d4a08526d024ce1b0b668f6b;
+        bytes32 deployersEnforced = 0x92e85d02570a8092d09a6e3a57665bc3815a2699a4074001bf1ccabf660f5a36;
+        assertEq(senders, keccak256(abi.encode(uint256(0), uint256(8))));
+        assertEq(deployers, keccak256(abi.encode(uint256(1), uint256(8))));
+        assertEq(sendersEnforced, keccak256(abi.encode(uint256(0), uint256(9))));
+        assertEq(deployersEnforced, keccak256(abi.encode(uint256(1), uint256(9))));
+
+        _apply(SENDERS, true, _accounts(alice), true);
+        assertEq(vm.load(address(spoke), keccak256(abi.encode(alice, senders))), bytes32(uint256(1)));
+        assertEq(vm.load(address(spoke), sendersEnforced), bytes32(uint256(1)));
+        assertEq(vm.load(address(spoke), keccak256(abi.encode(bob, deployers))), bytes32(0));
+        assertEq(vm.load(address(spoke), deployersEnforced), bytes32(0));
+
+        _apply(DEPLOYERS, true, _accounts(bob), true);
+        assertEq(vm.load(address(spoke), keccak256(abi.encode(bob, deployers))), bytes32(uint256(1)));
+        assertEq(vm.load(address(spoke), deployersEnforced), bytes32(uint256(1)));
+    }
+}
