@@ -3,9 +3,17 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {DomainSpoke} from "../src/DomainSpoke.sol";
-import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
+import {IDomainAccessControl, IDomainAccessPolicy} from "../src/interfaces/IDomainAccessControl.sol";
 import {TestERC20} from "./mocks/TestERC20.sol";
-import {BrokenPolicy, CalldataPolicy, ConstantPolicy} from "./mocks/AccessPolicies.sol";
+import {
+    BrokenAcceptance,
+    BrokenPolicy,
+    CalldataPolicy,
+    ConstantPolicy,
+    FlagFallback,
+    SelectivePolicy,
+    SelfOnlyPolicy
+} from "./mocks/AccessPolicies.sol";
 import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 
 contract RevertingConstructor {
@@ -60,6 +68,10 @@ contract DomainAccessControlTest is DomainTestBase {
         (bool ok, bytes memory answer) = address(spoke).staticcall(query);
         assertTrue(ok);
         assertEq(answer, abi.encode(expected));
+    }
+
+    function _rejected(address policy) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(IDomainAccessControl.PolicyRejectedTarget.selector, policy);
     }
 
     // ----- deployment -----
@@ -176,12 +188,94 @@ contract DomainAccessControlTest is DomainTestBase {
         assertEq(spoke.accessPolicies(token), address(0));
     }
 
-    function test_aContractMayBeItsOwnPolicy() public {
-        bytes memory initCode = abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(false));
+    function test_aPolicyServesOnlyTheTargetsItAccepts() public {
+        SelectivePolicy policy = new SelectivePolicy();
         vm.prank(deployer);
-        address selfGoverned = spoke.deployContract(initCode, policyOwner);
+        address other = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
+        // Accepting another target, or this one from another setter, accepts nothing here.
+        policy.approve(other, policyOwner, true);
+        policy.approve(token, deployer, true);
+        policy.approve(token, token, true);
+        vm.prank(policyOwner);
+        vm.expectRevert(_rejected(address(policy)));
+        spoke.setAccessPolicy(token, address(policy));
+        assertEq(spoke.accessPolicies(token), address(0));
+        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+
+        policy.approve(token, policyOwner, true);
+        vm.expectCall(address(policy), abi.encodeCall(IDomainAccessPolicy.acceptPolicyTarget, (token, policyOwner)), 1);
+        _policy(token, address(policy));
+        assertEq(spoke.accessPolicies(token), address(policy));
+        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+    }
+
+    function test_acceptanceIsAskedOnlyWhenNaming() public {
+        SelectivePolicy policy = new SelectivePolicy();
+        policy.approve(token, policyOwner, true);
+        _policy(token, address(policy));
+        // A policy that would now refuse keeps the target it has.
+        policy.approve(token, policyOwner, false);
+        assertEq(spoke.accessPolicies(token), address(policy));
+        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        // Naming it again asks again.
+        vm.prank(policyOwner);
+        vm.expectRevert(_rejected(address(policy)));
+        spoke.setAccessPolicy(token, address(policy));
+        assertEq(spoke.accessPolicies(token), address(policy));
+        // Clearing the policy asks nobody.
+        _policy(token, address(0));
+        assertEq(spoke.accessPolicies(token), address(0));
+    }
+
+    function test_misansweringPoliciesAreRejected() public {
+        for (uint8 i = 0; i <= uint8(type(BrokenAcceptance.Fault).max); i++) {
+            address broken = address(new BrokenAcceptance(BrokenAcceptance.Fault(i)));
+            vm.prank(policyOwner);
+            vm.expectRevert(_rejected(broken));
+            spoke.setAccessPolicy(token, broken);
+            vm.prank(outsider);
+            vm.expectRevert(_rejected(broken));
+            spoke.selfRegisterPolicy(outsider, broken);
+        }
+        assertEq(spoke.accessPolicies(token), address(0));
+        assertEq(spoke.policyOwners(outsider), address(0));
+    }
+
+    function test_aContractMayBeItsOwnPolicy() public {
+        vm.prank(deployer);
+        address selfGoverned = spoke.deployContract(type(SelfOnlyPolicy).creationCode, policyOwner);
+        // It is not asked to accept itself.
         _policy(selfGoverned, selfGoverned);
+        assertEq(spoke.accessPolicies(selfGoverned), selfGoverned);
         assertFalse(spoke.canCall(alice, selfGoverned, hex""));
+        // So no other contract can name it.
+        vm.prank(policyOwner);
+        vm.expectRevert(_rejected(selfGoverned));
+        spoke.setAccessPolicy(token, selfGoverned);
+        assertEq(spoke.accessPolicies(token), address(0));
+    }
+
+    /// @dev A fallback's answer, even a true, is no acceptance.
+    function test_aContractThatDoesNotAcceptCannotBeNamedByOthers() public {
+        vm.prank(deployer);
+        address guarded = spoke.deployContract(type(FlagFallback).creationCode, policyOwner);
+        FlagFallback(guarded).setFlag(true);
+        _policy(guarded, denyAll);
+        address unregistered = address(new FlagFallback());
+        vm.prank(deployer);
+        address own = spoke.deployContract(type(TestERC20).creationCode, bob);
+
+        address[3] memory victims = [guarded, unregistered, token];
+        for (uint256 i = 0; i < victims.length; i++) {
+            vm.prank(bob);
+            vm.expectRevert(_rejected(victims[i]));
+            spoke.setAccessPolicy(own, victims[i]);
+            vm.prank(outsider);
+            vm.expectRevert(_rejected(victims[i]));
+            spoke.selfRegisterPolicy(outsider, victims[i]);
+        }
+        assertEq(spoke.accessPolicies(own), address(0));
+        assertEq(spoke.policyOwners(outsider), address(0));
     }
 
     // ----- verdicts -----

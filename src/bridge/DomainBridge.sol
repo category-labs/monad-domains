@@ -29,6 +29,7 @@ contract DomainBridge is IDomainMessageReceiver {
     address public immutable L1_BRIDGE;
 
     /// @notice Policy administrator and initial policy shared by newly created bridged tokens.
+    /// The policy must accept each token, or that token's deposits fail delivery.
     address public immutable TOKEN_POLICY_OWNER;
     address public immutable INITIAL_TOKEN_POLICY;
 

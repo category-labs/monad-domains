@@ -11,13 +11,22 @@ interface IDomainAccessPolicy {
     /// @dev Reached through a static call within the client's stipend (50,000 gas for the
     /// whole check). The client denies any call the policy makes, so decide from storage and
     /// the arguments alone. Anything but a canonical ABI `true` denies.
+    /// A policy is asked about every contract it accepted, so `context` is chosen by others too.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool);
+
+    /// @notice Asked by the spoke, in a static call, when `target` names this policy. A
+    /// contract naming itself is not asked.
+    /// @param target Contract being bound to this policy.
+    /// @param setter Sender of the spoke call: `target`'s policy owner in `setAccessPolicy`,
+    /// `target` itself in `selfRegisterPolicy`.
+    /// @return This function's selector to accept; anything else, or a revert, refuses.
+    function acceptPolicyTarget(address target, address setter) external view returns (bytes4);
 }
 
 /// @notice Spoke side of access control: the policy owner of each deployed contract and the
 /// policy it named. The spoke's `canCall` is what the execution client queries before every
 /// call frame.
-interface IDomainAccessControl is IDomainAccessPolicy {
+interface IDomainAccessControl {
     event ContractDeployed(address indexed target, address indexed deployer, address indexed policyOwner);
     event ContractRegistered(address indexed target, address indexed policyOwner);
     /// @notice A zero `policy` opens the contract to every caller.
@@ -32,6 +41,8 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     error PolicyHasNoCode();
     /// @notice An access policy cannot point to the spoke.
     error InvalidSelfPolicy();
+    /// @notice `policy` did not accept the target through `acceptPolicyTarget`.
+    error PolicyRejectedTarget(address policy);
     /// @notice The caller already has a policy owner.
     error AlreadyRegistered();
     /// @notice The constructor registered `registeredOwner`, which differs from the requested policy owner.
@@ -56,12 +67,15 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     function policyOwners(address target) external view returns (address);
 
     /// @notice Policy-owner-only. Name the contract that decides calls into `target`, or the
-    /// zero address to admit every caller. A nonzero policy must have code. Verify a policy
-    /// before naming it: it decides the target's access.
+    /// zero address to admit every caller. A nonzero policy must have code and, unless it is
+    /// `target`, accept it. Verify a policy before naming it: it decides the target's access.
     function setAccessPolicy(address target, address policy) external;
 
     /// @notice Policy deciding calls into each contract; zero admits every caller.
     function accessPolicies(address target) external view returns (address);
+
+    /// @notice Verdict of the policy named for `context`; true without one.
+    function canCall(address caller, address context, bytes calldata data) external view returns (bool);
 
     /// @notice Policy-owner-only. Grant or revoke `reader`'s read access, enforced by the
     /// domain RPC, to every log `target` emits.

@@ -4,6 +4,7 @@ pragma solidity ^0.8.27;
 import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 import {IDomainSpoke} from "./interfaces/IDomain.sol";
 import {IDomainMessageReceiver} from "./interfaces/IDomainMessageReceiver.sol";
+import {IDomainAccessPolicy} from "./interfaces/IDomainAccessControl.sol";
 import {IDomainEncryption, DOMAIN_ENCRYPTION_PRECOMPILE} from "./interfaces/IDomainEncryption.sol";
 import {MessageLib} from "./libraries/MessageLib.sol";
 
@@ -105,14 +106,25 @@ contract DomainSpoke is IDomainSpoke {
     }
 
     /// @dev Validate and store the policy, then emit `AccessPolicySet`. Authorization is enforced
-    /// by the calling function. A nonzero policy must have code and must not be this spoke.
+    /// by the calling function. A nonzero policy must have code, must not be this spoke, and
+    /// must be the target itself or accept it.
     /// @param target Address whose call access is governed by the policy.
     /// @param policy Policy to install, or zero to admit every caller.
     function _setAccessPolicy(address target, address policy) internal {
         require(policy == address(0) || policy.code.length != 0, PolicyHasNoCode());
         require(policy != address(this), InvalidSelfPolicy());
+        if (policy != address(0) && policy != target) _requireAcceptance(policy, target);
         accessPolicies[target] = policy;
         emit AccessPolicySet(target, policy);
+    }
+
+    /// @dev Reverts unless `policy` answers `acceptPolicyTarget(target, msg.sender)` with its selector.
+    function _requireAcceptance(address policy, address target) internal view {
+        bytes memory query = abi.encodeCall(IDomainAccessPolicy.acceptPolicyTarget, (target, msg.sender));
+        (bool ok, bytes32 answer,) = LowLevelCall.staticcallReturn64Bytes(policy, query);
+        bool accepted = ok && LowLevelCall.returnDataSize() == 32
+            && answer == bytes32(IDomainAccessPolicy.acceptPolicyTarget.selector);
+        require(accepted, PolicyRejectedTarget(policy));
     }
 
     function setLogReader(address target, address reader, bool allowed) external onlyPolicyOwner(target) {
@@ -126,7 +138,7 @@ contract DomainSpoke is IDomainSpoke {
     function canCall(address, address context, bytes calldata) external view returns (bool) {
         address policy = accessPolicies[context];
         if (policy == address(0)) return true;
-        // The spoke and policy both implement IDomainAccessPolicy.canCall, so forwarding msg.data
+        // This function has the signature of IDomainAccessPolicy.canCall, so forwarding msg.data
         // skips re-encoding the arguments. If either ABI changes, recheck the selector, argument
         // layout, and return type here.
         (bool ok, bytes32 verdict,) = LowLevelCall.staticcallReturn64Bytes(policy, msg.data);

@@ -68,6 +68,12 @@ contract DomainAccessRules is IDomainAccessPolicy {
     }
 
     /// @inheritdoc IDomainAccessPolicy
+    /// @dev Accepts every target.
+    function acceptPolicyTarget(address, address) external pure returns (bytes4) {
+        return IDomainAccessPolicy.acceptPolicyTarget.selector;
+    }
+
+    /// @inheritdoc IDomainAccessPolicy
     /// @dev Applies the rule stored for `context` and the calldata selector; no rule means allow.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
         bytes4 selector = data.length < 4 ? bytes4(0) : bytes4(data[:4]);

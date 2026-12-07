@@ -11,6 +11,7 @@ import {DomainAccessRules} from "../../src/access/DomainAccessRules.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {IDomainAccessControl} from "../../src/interfaces/IDomainAccessControl.sol";
+import {SelectivePolicy} from "../mocks/AccessPolicies.sol";
 
 /// forge-config: default.isolate = false
 contract DomainBridgeTest is DomainTestBase {
@@ -152,24 +153,55 @@ contract DomainBridgeTest is DomainTestBase {
         assertEq(spoke.accessPolicies(second), initialPolicy);
     }
 
-    function test_deposit_deploysAtPredictedCreate2Address() public {
+    /// @dev CREATE2 address of the token `bridge` deploys for `l1Token` under `tokenPolicy`.
+    function _predictedToken(address l1Token, address tokenPolicy) internal view returns (address) {
         bytes memory initCode = abi.encodePacked(
             type(BridgedERC20).creationCode,
             abi.encode(
-                L1_TOKEN,
-                string.concat("Bridged ", Strings.toHexString(L1_TOKEN)),
+                l1Token,
+                string.concat("Bridged ", Strings.toHexString(l1Token)),
                 "BRG",
                 uint8(18),
                 spoke,
                 policyOwner,
-                initialPolicy
+                tokenPolicy
             )
         );
-        address predicted =
-            vm.computeCreate2Address(bytes32(uint256(uint160(L1_TOKEN))), keccak256(initCode), address(bridge));
+        return vm.computeCreate2Address(bytes32(uint256(uint160(l1Token))), keccak256(initCode), address(bridge));
+    }
+
+    function test_deposit_deploysAtPredictedCreate2Address() public {
+        address predicted = _predictedToken(L1_TOKEN, initialPolicy);
         _deliverDeposit(L1_BRIDGE, bob, L1_TOKEN, 100 ether);
         assertEq(address(bridge.bridgedTokens(L1_TOKEN)), predicted);
         assertEq(spoke.policyOwners(predicted), policyOwner);
+    }
+
+    function test_deposit_failsUntilTheTokenPolicyAcceptsTheToken() public {
+        SelectivePolicy selective = new SelectivePolicy();
+        bridge = new DomainBridge(spoke, L1_BRIDGE, policyOwner, address(selective));
+        address predicted = _predictedToken(L1_TOKEN, address(selective));
+        bytes32 messageHash = _deliverDeposit(L1_BRIDGE, bob, L1_TOKEN, 100 ether);
+        assertTrue(spoke.failedL1Messages(messageHash));
+        assertEq(address(bridge.bridgedTokens(L1_TOKEN)), address(0));
+        assertEq(spoke.policyOwners(predicted), address(0));
+
+        // A token registers itself: it is both target and setter.
+        selective.approve(predicted, predicted, true);
+        spoke.retryL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: L1_BRIDGE,
+                to: address(bridge),
+                data: MessageLib.encodeTransfer(bob, L1_TOKEN, 100 ether),
+                nonce: 0
+            })
+        );
+        assertFalse(spoke.failedL1Messages(messageHash));
+        assertEq(address(bridge.bridgedTokens(L1_TOKEN)), predicted);
+        assertEq(BridgedERC20(predicted).balanceOf(bob), 100 ether);
+        assertEq(spoke.accessPolicies(predicted), address(selective));
     }
 
     function test_deposit_registrationFailureRollsBackAndCanBeRetried() public {

@@ -40,7 +40,10 @@ export interface SetupConfig {
   checkpointInterval?: bigint;
   /** Domain account that administers all bridged-token policies. Defaults to the admin. */
   tokenPolicyOwner?: Address;
-  /** Existing policy on the domain. When omitted, seed DomainAccessRules; owners must configure each token's rules. */
+  /**
+   * Existing policy on the domain, which must accept each bridged token through `acceptPolicyTarget`. When
+   * omitted, seed DomainAccessRules; owners must configure each token's rules.
+   */
   initialTokenPolicy?: Address;
   /**
    * Checkpoint periods that may be unattested before the hub stops accepting the domain's
