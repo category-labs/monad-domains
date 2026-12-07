@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@hpke/core": "^1.9.0",
-    "viem": "^2.21.0"
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
