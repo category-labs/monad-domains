@@ -146,23 +146,18 @@ contract DomainBridgeTest is DomainTestBase {
         new DomainBridge(DomainSpoke(address(0)), L1_BRIDGE, policyOwner, initialPolicy);
     }
 
-    function test_initialPolicyCannotSelfRegisterBeforeOrAfterFirstDeposit() public {
+    function test_initialPolicyMaySelfRegisterWithoutBreakingBridgeDeposits() public {
         CustomBridgePolicy customPolicy = new CustomBridgePolicy(spoke);
         bridge = new DomainBridge(spoke, L1_BRIDGE, policyOwner, address(customPolicy));
 
-        // Even before any bridged token is deployed, `customPolicy` cannot self-register.
-        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
+        // A registered policy may also self-register a policy owner (e.g. for `setLogReader`).
         customPolicy.trySelfRegister(spoke, policyOwner, address(0));
-        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
-        customPolicy.trySelfRegister(spoke, bob, initialPolicy);
+        assertEq(spoke.policyOwners(address(customPolicy)), policyOwner);
+        assertTrue(spoke.registeredPolicies(address(customPolicy)));
 
         bytes32 firstHash = _deliverDeposit(L1_BRIDGE, bob, L1_TOKEN, 100 ether);
         assertFalse(spoke.failedL1Messages(firstHash));
         assertEq(spoke.accessPolicies(address(bridge.bridgedTokens(L1_TOKEN))), address(customPolicy));
-
-        // Still blocked after deposits, and subsequent asset deployments continue to succeed.
-        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
-        customPolicy.trySelfRegister(spoke, policyOwner, address(0));
 
         address secondAsset = makeAddr("secondAsset");
         bytes32 secondHash = _deliverDeposit(L1_BRIDGE, bob, secondAsset, 25 ether);

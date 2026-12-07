@@ -3,8 +3,8 @@ pragma solidity ^0.8.24;
 
 import {IDomainAccessControl, IDomainAccessPolicy} from "../../src/interfaces/IDomainAccessControl.sol";
 
-/// @notice Answers the same verdict to every question. Pass a zero `spoke` when deploying as a
-/// self-governed target through `spoke.deployContract`.
+/// @notice Answers the same verdict to every question. Pass a zero `spoke` to leave the policy
+/// unregistered (e.g. when testing unregistered external policies or self-governed targets).
 contract ConstantPolicy is IDomainAccessPolicy {
     bool public immutable VERDICT;
 

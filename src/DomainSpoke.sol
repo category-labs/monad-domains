@@ -104,7 +104,6 @@ contract DomainSpoke is IDomainSpoke {
             deployed := create(0, add(code, 32), mload(code))
         }
         if (deployed == address(0) || deployed.code.length == 0) revert DeploymentFailed();
-        if (registeredPolicies[deployed]) revert AlreadyRegistered();
         address registeredOwner = policyOwners[deployed];
         if (registeredOwner != address(0) && registeredOwner != policyOwner) revert PolicyOwnerMismatch();
         if (registeredOwner == address(0)) policyOwners[deployed] = policyOwner;
@@ -113,7 +112,7 @@ contract DomainSpoke is IDomainSpoke {
 
     function selfRegisterPolicy(address policyOwner, address initialPolicy) external {
         if (policyOwner == address(0)) revert ZeroPolicyOwner();
-        if (policyOwners[msg.sender] != address(0) || registeredPolicies[msg.sender]) revert AlreadyRegistered();
+        if (policyOwners[msg.sender] != address(0)) revert AlreadyRegistered();
         policyOwners[msg.sender] = policyOwner;
         emit ContractRegistered(msg.sender, policyOwner);
         _setAccessPolicy(msg.sender, initialPolicy);
@@ -121,7 +120,7 @@ contract DomainSpoke is IDomainSpoke {
 
     function registerPolicy() external {
         if (msg.sender == address(this)) revert InvalidSelfPolicy();
-        if (policyOwners[msg.sender] != address(0) || registeredPolicies[msg.sender]) revert AlreadyRegistered();
+        if (registeredPolicies[msg.sender]) revert AlreadyRegistered();
         registeredPolicies[msg.sender] = true;
         emit PolicyRegistered(msg.sender);
     }

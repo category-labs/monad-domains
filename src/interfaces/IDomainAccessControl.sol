@@ -31,17 +31,16 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     function deployContract(bytes calldata initCode, address policyOwner) external returns (address deployed);
 
     /// @notice Register the caller once, assigning its policy owner and initial policy together.
-    /// @dev May be called during construction. Only the caller's address is registered, and the
-    /// caller must not have opted in as a shared policy via `registerPolicy`.
+    /// @dev May be called during construction. Only the caller's address is registered.
     /// If used inside `deployContract`, both paths must name the same policy owner.
     /// @param policyOwner Nonzero account authorized to configure the caller's access policy and log readers.
     /// @param initialPolicy Policy to install immediately, or zero to admit every caller.
     function selfRegisterPolicy(address policyOwner, address initialPolicy) external;
 
     /// @notice Irrevocably opt the caller in to serve as an access policy for other contracts.
-    /// @dev May be called during construction. Reverts if the caller is already registered as a
-    /// policy or has a policy owner; once registered, the caller can never be assigned a policy
-    /// owner or an access policy of its own.
+    /// @dev May be called during construction. Reverts if the caller is the spoke or has already
+    /// called `registerPolicy`. Once registered, the spoke will forward `canCall` queries from
+    /// other contracts directly to the caller regardless of the caller's own `accessPolicies` entry.
     function registerPolicy() external;
 
     /// @notice Whether `policy` has opted in via `registerPolicy` to govern other contracts.

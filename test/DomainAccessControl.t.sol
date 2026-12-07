@@ -230,38 +230,34 @@ contract DomainAccessControlTest is DomainTestBase {
         spoke.setAccessPolicy(bobContract, selfGoverned);
     }
 
-    function test_registeredPolicyAndOwnedTargetRolesAreMutuallyExclusive() public {
-        // 1. Owned contract (`deployContract`) cannot opt in via `registerPolicy`.
-        vm.prank(token);
-        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
-        spoke.registerPolicy();
-        assertFalse(spoke.registeredPolicies(token));
-
-        // 2. Registered policy (`registerPolicy`) cannot `selfRegisterPolicy` or take its own policy.
-        vm.prank(allowAll);
-        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
-        spoke.selfRegisterPolicy(policyOwner, address(0));
-        vm.prank(allowAll);
-        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
-        spoke.selfRegisterPolicy(policyOwner, denyAll);
-        assertEq(spoke.policyOwners(allowAll), address(0));
-        assertEq(spoke.accessPolicies(allowAll), address(0));
-
-        vm.prank(policyOwner);
-        vm.expectRevert(DomainSpoke.NotPolicyOwner.selector);
-        spoke.setAccessPolicy(allowAll, denyAll);
-
-        // 3. `deployContract` rejects initCode whose constructor calls `registerPolicy` and rolls back.
-        uint64 nonce = vm.getNonce(address(spoke));
-        address predicted = vm.computeCreateAddress(address(spoke), nonce);
+    function test_registeredPolicyMayHavePolicyOwnerAndLogReaders() public {
+        // 1. A policy whose constructor calls `registerPolicy` can be deployed via `deployContract`
+        //    and administered by its `policyOwner` (e.g. `setLogReader` / `setAccessPolicy`).
         bytes memory policyInitCode = abi.encodePacked(type(ConstantPolicy).creationCode, abi.encode(spoke, true));
         vm.prank(deployer);
-        vm.expectRevert(DomainSpoke.AlreadyRegistered.selector);
-        spoke.deployContract(policyInitCode, policyOwner);
-        assertEq(predicted.code.length, 0);
-        assertFalse(spoke.registeredPolicies(predicted));
-        assertEq(spoke.policyOwners(predicted), address(0));
-        assertEq(vm.getNonce(address(spoke)), nonce);
+        address deployedPolicy = spoke.deployContract(policyInitCode, policyOwner);
+        assertTrue(spoke.registeredPolicies(deployedPolicy));
+        assertEq(spoke.policyOwners(deployedPolicy), policyOwner);
+
+        _policy(token, deployedPolicy);
+        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+
+        vm.prank(policyOwner);
+        spoke.setLogReader(deployedPolicy, alice, true);
+        assertTrue(spoke.logReaders(deployedPolicy, alice));
+
+        // 2. An owned contract (`deployContract`) may later opt in via `registerPolicy`.
+        vm.prank(token);
+        spoke.registerPolicy();
+        assertTrue(spoke.registeredPolicies(token));
+        assertEq(spoke.policyOwners(token), policyOwner);
+
+        // 3. A registered policy (`registerPolicy`) may later call `selfRegisterPolicy`.
+        vm.prank(allowAll);
+        spoke.selfRegisterPolicy(policyOwner, denyAll);
+        assertTrue(spoke.registeredPolicies(allowAll));
+        assertEq(spoke.policyOwners(allowAll), policyOwner);
+        assertEq(spoke.accessPolicies(allowAll), denyAll);
     }
 
     // ----- verdicts -----

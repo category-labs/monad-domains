@@ -29,8 +29,7 @@ contract DomainBridge is IDomainMessageReceiver {
     address public immutable L1_BRIDGE;
 
     /// @notice Policy administrator and initial policy shared by newly created bridged tokens.
-    /// @dev `INITIAL_TOKEN_POLICY` must have opted in on `SPOKE` via `registerPolicy`, which
-    /// permanently prevents it from taking a policy owner or an access policy of its own.
+    /// @dev `INITIAL_TOKEN_POLICY` must have opted in on `SPOKE` via `registerPolicy`.
     address public immutable TOKEN_POLICY_OWNER;
     address public immutable INITIAL_TOKEN_POLICY;
 

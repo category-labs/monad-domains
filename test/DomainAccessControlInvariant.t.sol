@@ -224,11 +224,11 @@ contract DomainAccessControlInvariantTest is Test {
         targetContract(address(handler));
     }
 
-    /// @notice Role separation and non-bypass invariant:
-    /// 1. No contract is both a `registeredPolicies` opt-in policy and an owned target (`policyOwners != 0`).
-    /// 2. Every distinct referenced policy `v != a` (`accessPolicies[a] == v != 0`) has opted in via
-    ///    `registerPolicy`, has no `policyOwner`, and has no `accessPolicy` of its own.
-    function invariant_disjointRolesAndNoProtectedPolicyBypass() public view {
+    /// @notice Opt-in invariant for external access policies:
+    /// 1. The spoke itself is never registered as a policy.
+    /// 2. Every distinct referenced policy `v != a` (`accessPolicies[a] == v != 0`) has explicitly
+    ///    opted in via `registerPolicy`, has code, and is not the spoke.
+    function invariant_externalPoliciesMustOptIn() public view {
         assertFalse(spoke.registeredPolicies(address(spoke)), "spoke must never be a registered policy");
 
         uint256 n = handler.nodeCount();
@@ -237,8 +237,6 @@ contract DomainAccessControlInvariantTest is Test {
             address owner = spoke.policyOwners(a);
             address v = spoke.accessPolicies(a);
             bool isPolicy = spoke.registeredPolicies(a);
-
-            assertFalse(owner != address(0) && isPolicy, "role mutual exclusion violated");
 
             bytes32 ownerSlot = keccak256(abi.encode(a, POLICY_OWNERS_SLOT));
             assertEq(vm.load(address(spoke), ownerSlot), bytes32(uint256(uint160(owner))));
@@ -252,12 +250,9 @@ contract DomainAccessControlInvariantTest is Test {
             assertTrue(v.code.length > 0, "installed policy must have code");
             assertTrue(v != address(spoke), "spoke cannot be a policy");
             assertTrue(owner != address(0), "protected contract must have a policy owner");
-            assertFalse(isPolicy, "protected contract must not be a registered shared policy");
 
             if (v != a) {
                 assertTrue(spoke.registeredPolicies(v), "external policy must have opted in via registerPolicy");
-                assertEq(spoke.policyOwners(v), address(0), "external policy must not have a policy owner");
-                assertEq(spoke.accessPolicies(v), address(0), "external policy must not have its own access policy");
             }
         }
     }
