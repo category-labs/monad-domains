@@ -284,7 +284,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     // Delivery of domain messages
     // ---------------------------------------------------------------------
 
-    function relayDomainMessage(MessageLib.DomainMessage calldata message, bytes32 anchor, bytes32[] calldata proof)
+    function relayDomainMessage(MessageLib.DomainMessage memory message, bytes32 anchor, bytes32[] calldata proof)
         external
         payable
         returns (bool success)
@@ -326,7 +326,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         );
     }
 
-    function retryDomainMessage(MessageLib.DomainMessage calldata message) external {
+    function retryDomainMessage(MessageLib.DomainMessage memory message) external {
         require(message.destinationChainId == block.chainid, RetryOnDestinationDomain());
         bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(this));
         require(failedDomainMessages[message.sourceChainId][messageHash], NotFailedMessage());
@@ -420,16 +420,14 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             abi.encodePacked(sourceChainId, from, to, uint64(nonce), data)
         );
         accruedFees[domainChainId] += fee;
-        bytes32 messageHash = MessageLib.hashMessage(
-            MessageLib.Message({
-                sourceChainId: sourceChainId,
-                destinationChainId: domainChainId,
-                from: from,
-                to: to,
-                data: data,
-                nonce: nonce
-            })
-        );
+        bytes32 messageHash = MessageLib.hashMessage({
+            sourceChainId: sourceChainId,
+            destinationChainId: domainChainId,
+            from: from,
+            to: to,
+            data: data,
+            nonce: nonce
+        });
         emit L1MessageRecorded(domainChainId, sourceChainId, from, to, data, nonce, fee, messageHash);
     }
 
@@ -440,7 +438,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint64 domainChainId,
         uint64 sourceChainId,
         uint256 sourceNonce,
-        bytes calldata ciphertext,
+        bytes memory ciphertext,
         uint256 fee
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
