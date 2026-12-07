@@ -33,6 +33,7 @@ contract DomainCheckpointTest is DomainTestBase {
         hub = _deployHub(address(this));
         _registerDomain(hub, CHAIN_ID, _keys(K1, K2), 2);
         spoke = new DomainSpoke(CHAIN_ID, block.chainid, address(hub));
+        _deployEncryptionPrecompile();
         // Scheduled heights 10, 20, ... 90 are in the past from here on.
         vm.roll(100);
     }
@@ -173,7 +174,7 @@ contract DomainCheckpointTest is DomainTestBase {
         // Batch 1: three messages, anchored at height 10.
         for (uint256 i = 0; i < 3; i++) {
             vm.prank(alice);
-            spoke.sendDomainMessage(uint64(block.chainid), bob, abi.encodePacked(i), TEST_SALT);
+            spoke.sendDomainMessage(uint64(block.chainid), bob, abi.encodePacked(i));
         }
         bytes32[] memory firstLeaves = _pendingLeaves(spoke);
         bytes32 firstAnchor = _attestBatch(hub, spoke, _keys(K1, K2));
@@ -187,9 +188,9 @@ contract DomainCheckpointTest is DomainTestBase {
 
         // Batch 2 only covers what was recorded since; earlier ids are never re-anchored.
         vm.prank(alice);
-        spoke.sendDomainMessage(uint64(block.chainid), bob, hex"aa", TEST_SALT);
+        spoke.sendDomainMessage(uint64(block.chainid), bob, hex"aa");
         vm.prank(alice);
-        spoke.sendDomainMessage(uint64(block.chainid), bob, hex"bb", TEST_SALT);
+        spoke.sendDomainMessage(uint64(block.chainid), bob, hex"bb");
         bytes32[] memory secondLeaves = _pendingLeaves(spoke);
         assertEq(secondLeaves.length, 2);
         assertEq(secondLeaves[0], spoke.domainMessageIds(3));

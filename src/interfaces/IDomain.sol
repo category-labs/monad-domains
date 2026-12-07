@@ -292,14 +292,12 @@ interface IDomainHub {
 
     // --- Delivery of domain messages ---
 
-    /// @notice Proves any domain-origin message against its source anchor. An L1 destination
-    /// takes an envelope with a target: the hub invokes onDomainMessage and returns callback
-    /// success (failure is retryable here); no value may be attached. A domain destination
-    /// takes a sealed envelope, with zero `from`, `to` and `salt`: the hub queues the
-    /// ciphertext for that domain, with `msg.value` as the delivery fee (at least the minimum
-    /// for the ciphertext), and returns true; execution/retry happens on that domain. Any other
-    /// shape is rejected before the anchor is consulted. MUST reject a destination without a
-    /// encryption public key, which no spoke can have sealed to. Messages can arrive in any order.
+    /// @notice Relays a message a domain's spoke recorded, given a `proof` of its ID under an
+    /// attested `anchor`. Anyone may call it, in any order, once per message.
+    /// To the L1: calls `message.to.onDomainMessage` and returns whether it succeeded; a failure
+    /// can be retried with `retryDomainMessage`. No value may be attached.
+    /// To another domain: queues the ciphertext for that domain and returns true. `msg.value` is
+    /// the delivery fee, at least `minDeliveryFee` for the ciphertext.
     function relayDomainMessage(MessageLib.DomainMessage calldata message, bytes32 anchor, bytes32[] calldata proof)
         external
         payable
@@ -415,8 +413,6 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     error WrappedError(address target, bytes4 selector, bytes reason, bytes details);
     /// @notice Remaining gas before calling the target is below `DELIVERY_GAS_RESERVE`.
     error InsufficientDeliveryGas();
-    /// @notice `sendDomainMessage` was given a zero salt for a message to the L1.
-    error ZeroSalt();
     /// @notice This spoke holds no encryption public key for `domainChainId`.
     error NoEncryptionPubKey(uint64 domainChainId);
     /// @notice The encryption precompile's result is no longer than the plaintext, so it is not a
@@ -476,18 +472,18 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
 
     // --- Messaging: domain -> L1 or another domain ---
 
-    /// @notice Sends a message to the L1 or another domain; this spoke assigns the source
-    /// identity and nonce. An L1 destination records an envelope naming the sender, `to` and
-    /// `data`, executed as a callback there. A domain destination records a sealed envelope: the
-    /// spoke seals `encodePlaintext(msg.sender, to, data)` through the encryption precompile,
-    /// bound to this domain, the destination and the nonce, and the envelope carries only the
-    /// ciphertext. MUST reject the local domain, a zero target, a domain destination whose
-    /// encryption public key this spoke does not hold, and a precompile result no longer than the
-    /// plaintext.
-    /// @param salt Fresh cryptographically random bytes, kept private until relay. MUST be
-    /// nonzero for an L1 destination. Ignored for a domain destination, whose envelope carries
-    /// a zero salt because the ciphertext already hides its content.
-    function sendDomainMessage(uint64 destinationChainId, address to, bytes calldata data, bytes32 salt)
+    /// @notice Sends a message from `msg.sender` to `to` on the L1 or another domain and records
+    /// it under the next source nonce.
+    /// To the L1: the envelope names `msg.sender`, `to` and `data` in the clear, with a salt from
+    /// the encryption precompile so that its ID does not confirm a guess of them.
+    /// To another domain: the envelope carries only the ciphertext of
+    /// `encodePlaintext(msg.sender, to, data)`, sealed by the precompile to the destination's
+    /// encryption public key; its `from`, `to` and `salt` are zero.
+    /// MUST revert for this domain, a zero `to`, or a domain whose encryption public key the
+    /// spoke does not hold.
+    /// @return messageId Hash of the envelope. A simulation cannot predict it, since the
+    /// precompile's randomness differs there; read it from `DomainMessageRecorded`.
+    function sendDomainMessage(uint64 destinationChainId, address to, bytes calldata data)
         external
         returns (bytes32 messageId);
 

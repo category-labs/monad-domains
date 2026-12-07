@@ -23,7 +23,7 @@ import {
   signDomainAccessToken,
 } from "../src/chain.js";
 import { getDomainHeader, HUB_CHECKPOINT_ABI, oldestUnattestedPeriod } from "../src/checkpoint.js";
-import { decodeDomainMessage, generateMessageSalt } from "../src/message.js";
+import { decodeDomainMessage } from "../src/message.js";
 import {
   DOMAIN_MESSAGE_RECORDED_EVENT,
   domainMessageDeliveryStatus,
@@ -61,11 +61,12 @@ import { retry } from "./retry.js";
  *   6. the block hash the hub holds for each domain is the hash of the domain's own block;
  *   7. no checkpoint is attested while a domain records no input;
  *   8. access control: a policy on the bridged token denies bob's transfer at execution;
- *   9. the hub sends B's encryption public key to A's spoke, and a message from A to B is
- *      attempted.
+ *   9. the hub sends B's encryption public key to A's spoke, and A's spoke seals and records a
+ *      message to B; its delivery on B is not checked.
  *
- * Steps 8 and 9 depend on what the client implements (access checks at execution, the
- * encryption precompile): they report the outcome and fail only if it is neither possible one.
+ * The clients must provide the encryption precompile: withdrawals take their salt from it, and
+ * step 9 seals with it. Step 8 depends on whether the client checks access at execution: it
+ * reports the outcome and fails only if it is neither possible one.
  *
  * Env:
  *   L1_RPC_URL                      default http://localhost:8080
@@ -112,7 +113,7 @@ const SPOKE_ABI = parseAbi([
   "function nextL1Nonce() view returns (uint256)",
   "function domainMessageCount() view returns (uint256)",
   "function encryptionPubKeys(uint64 domainChainId) view returns (bytes32)",
-  "function sendDomainMessage(uint64 destinationChainId, address to, bytes data, bytes32 salt) returns (bytes32)",
+  "function sendDomainMessage(uint64 destinationChainId, address to, bytes data) returns (bytes32)",
 ]);
 const HUB_STATE_ABI = parseAbi([
   "function blockHashes(uint64 domainChainId) view returns (bytes32)",
@@ -579,7 +580,7 @@ async function main() {
     data: encodeFunctionData({
       abi: domainBridgeArt.abi,
       functionName: "bridgeToL1",
-      args: [alice.address, token, AMOUNT, generateMessageSalt()],
+      args: [alice.address, token, AMOUNT],
     }),
     gas: 500_000n,
     domainRpcUrl: DOMAIN_A_RPC_URL,
@@ -940,7 +941,7 @@ async function main() {
     data: encodeFunctionData({
       abi: SPOKE_ABI,
       functionName: "sendDomainMessage",
-      args: [DOMAIN_B, BOB, "0x1234", generateMessageSalt()],
+      args: [DOMAIN_B, BOB, "0x1234"],
     }),
     gas: 500_000n,
     domainRpcUrl: DOMAIN_A_RPC_URL,
@@ -957,19 +958,12 @@ async function main() {
     abi: SPOKE_ABI,
     functionName: "domainMessageCount",
   })) as bigint;
-  if (toDomainReceipt.status === "reverted" && countAfter === countBefore) {
-    console.log(
-      "  FOUND: sendDomainMessage to another domain reverts on the source domain: the client has no encryption precompile",
-    );
-  } else if (toDomainReceipt.status === "success" && countAfter === countBefore + 1n) {
-    console.log(
-      "  FOUND: the spoke sealed and recorded a message for domain B: the encryption precompile works; delivery on B is not checked here",
-    );
-  } else {
+  if (toDomainReceipt.status !== "success" || countAfter !== countBefore + 1n) {
     throw new Error(
-      `domain to domain: unexpected outcome (status ${toDomainReceipt.status}, message count ${countBefore} -> ${countAfter})`,
+      `domain to domain: the spoke did not seal and record the message (status ${toDomainReceipt.status}, message count ${countBefore} -> ${countAfter})`,
     );
   }
+  console.log("  ok: the spoke sealed and recorded a message for domain B; delivery on B is not checked here");
 
   console.log("\nE2E PASSED: 100 TEST moved from alice on domain A to bob on domain B");
 }

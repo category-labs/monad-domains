@@ -284,10 +284,10 @@ abstract contract DomainTestBase is Test {
     // Encryption precompile
     // ---------------------------------------------------------------------
 
-    /// @dev Etches the encryption precompile mock at its address; give a spoke destination
-    /// keys with `_deliverEncryptionPubKey`.
-    function _installEncryptionPrecompile() internal returns (MockDomainEncryption precompile) {
-        vm.etch(DOMAIN_ENCRYPTION_PRECOMPILE, address(new MockDomainEncryption()).code);
+    /// @dev Deploys the encryption precompile mock at its address, with `TEST_SALT` as its
+    /// salt; give a spoke destination keys with `_deliverEncryptionPubKey`.
+    function _deployEncryptionPrecompile() internal returns (MockDomainEncryption precompile) {
+        vm.etch(DOMAIN_ENCRYPTION_PRECOMPILE, address(new MockDomainEncryption(TEST_SALT)).code);
         vm.label(DOMAIN_ENCRYPTION_PRECOMPILE, "DomainEncryption");
         return MockDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE);
     }

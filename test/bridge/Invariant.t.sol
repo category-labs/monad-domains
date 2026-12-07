@@ -67,6 +67,7 @@ contract BridgeHandler is DomainTestBase {
         HUB = _deployHub(address(this));
         _registerDomain(HUB, CHAIN_ID, VALIDATOR_KEY);
         SPOKE = new DomainSpoke(CHAIN_ID, block.chainid, address(HUB));
+        _deployEncryptionPrecompile();
 
         L1_BRIDGE = new L1Bridge(HUB, CHAIN_ID);
         DOMAIN_BRIDGE =
@@ -131,7 +132,7 @@ contract BridgeHandler is DomainTestBase {
         address recipient = _pickActor(recipientSeed);
 
         vm.prank(actor);
-        DOMAIN_BRIDGE.bridgeToL1(recipient, address(TOKEN), amount, TEST_SALT);
+        DOMAIN_BRIDGE.bridgeToL1(recipient, address(TOKEN), amount);
 
         // Reconstruct the just-recorded message (the handler mirrors the spoke's nonce
         // counter) and attest its single-message batch as the validator at the next
