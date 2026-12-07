@@ -15,6 +15,8 @@ contract MessageLibTest is Test {
     bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x28d9d0284467e88ab730d203e1f2eb7d51d3768a19e0fce5b6cb63f501722092;
     bytes32 internal constant ENCRYPTION_PUB_KEY_VECTOR =
         0xcf2f0b0b81bc8ae68309ecf2788871d9aa7960d10c7be08381788e5b37e5a24a;
+    bytes32 internal constant ALLOWLIST_UPDATE_VECTOR =
+        0x2cfbc502c647e85003fa436125cd866c7330476b11b323015ebb928b173a47f4;
     bytes32 internal constant PLAINTEXT_VECTOR = 0x7a9c9eb956b730e4846f08c2553b355ef73f56830298acb60d4666b3b5f8b0ef;
 
     function test_hashMessage_matchesConformanceVector() public pure {
@@ -62,11 +64,56 @@ contract MessageLibTest is Test {
         assertEq(data, hex"1234");
     }
 
-    function test_encryptionPubKeyPayload_matchesConformanceVector() public pure {
+    function test_encryptionPubKeyPayload_matchesConformanceVector() public view {
         bytes memory data = MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"));
         assertEq(keccak256(data), ENCRYPTION_PUB_KEY_VECTOR);
         (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
         assertEq(domainChainId, 8888);
         assertEq(encryptionPubKey, keccak256("encryption public key"));
+        assertFalse(this.isAllowlistUpdate(data));
+    }
+
+    function test_allowlistUpdatePayload_matchesConformanceVector() public {
+        address[] memory added = new address[](2);
+        added[0] = address(0x1000);
+        added[1] = address(0x2000);
+        address[] memory removed = new address[](1);
+        removed[0] = address(0x3000);
+        bytes memory data = MessageLib.encodeAllowlistUpdate(
+            MessageLib.AllowlistUpdate({
+                nonce: 3, list: MessageLib.Allowlist.Deployers, enforced: true, added: added, removed: removed
+            })
+        );
+        assertEq(keccak256(data), ALLOWLIST_UPDATE_VECTOR);
+        assertTrue(this.isAllowlistUpdate(data));
+        vm.expectRevert();
+        this.decodeEncryptionPubKey(data);
+
+        MessageLib.AllowlistUpdate memory update = this.decodeAllowlistUpdate(data);
+        assertEq(update.nonce, 3);
+        assertTrue(update.list == MessageLib.Allowlist.Deployers);
+        assertTrue(update.enforced);
+        assertEq(update.added, added);
+        assertEq(update.removed, removed);
+    }
+
+    function test_isAllowlistUpdate_rejectsAPayloadShorterThanTheTag() public view {
+        // Zero-padded to a word, these bytes are the tag.
+        bytes memory prefix = abi.encodePacked(bytes24(uint192(1)));
+        assertFalse(this.isAllowlistUpdate(prefix));
+        assertFalse(this.isAllowlistUpdate(bytes.concat(prefix, bytes7(0))));
+        assertTrue(this.isAllowlistUpdate(bytes.concat(prefix, bytes8(0))));
+    }
+
+    function isAllowlistUpdate(bytes calldata data) external pure returns (bool) {
+        return MessageLib.isAllowlistUpdate(data);
+    }
+
+    function decodeAllowlistUpdate(bytes calldata data) external pure returns (MessageLib.AllowlistUpdate memory) {
+        return MessageLib.decodeAllowlistUpdate(data);
+    }
+
+    function decodeEncryptionPubKey(bytes calldata data) external pure returns (uint64, bytes32) {
+        return MessageLib.decodeEncryptionPubKey(data);
     }
 }

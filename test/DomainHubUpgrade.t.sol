@@ -9,6 +9,7 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {DomainHub} from "../src/DomainHub.sol";
 import {DomainSpoke} from "../src/DomainSpoke.sol";
+import {MessageLib} from "../src/libraries/MessageLib.sol";
 import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 import {DomainHubV2} from "./mocks/DomainHubV2.sol";
 
@@ -43,6 +44,21 @@ contract DomainHubUpgradeTest is DomainTestBase {
     function _upgrade(address newImplementation, bytes memory data) internal {
         vm.prank(owner);
         hub.upgradeToAndCall(newImplementation, data);
+    }
+
+    /// @dev Sends an update that enforces the senders list, at the hub's next allowlist nonce.
+    function _updateAllowlist() internal {
+        MessageLib.AllowlistUpdate memory update = MessageLib.AllowlistUpdate({
+            nonce: hub.allowlistNonces(CHAIN_ID),
+            list: MessageLib.Allowlist.Senders,
+            enforced: true,
+            added: new address[](0),
+            removed: new address[](0)
+        });
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(VALIDATOR_KEY, hub.allowlistUpdateDigest(CHAIN_ID, update));
+        bytes[] memory signatures = new bytes[](1);
+        signatures[0] = abi.encodePacked(r, s, v);
+        hub.updateAllowlist{value: DELIVERY_FEE}(CHAIN_ID, update, signatures);
     }
 
     // ---------------------------------------------------------------------
@@ -159,6 +175,7 @@ contract DomainHubUpgradeTest is DomainTestBase {
         _attest(hub, CHAIN_ID, 100, root, anchor, _keys(VALIDATOR_KEY));
         vm.prank(alice);
         hub.sequenceToDomain{value: _sequencingFee(3)}(CHAIN_ID, hex"010203");
+        _updateAllowlist();
 
         (uint64 head, uint64 tail) = _queueBounds(hub, CHAIN_ID);
         assertGt(head, tail);
@@ -179,7 +196,8 @@ contract DomainHubUpgradeTest is DomainTestBase {
         assertTrue(hub.domainAnchors(CHAIN_ID, anchor));
         assertEq(hub.stateNonces(CHAIN_ID), 1);
         assertEq(hub.domainBlockNumbers(CHAIN_ID), 100);
-        assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
+        assertEq(hub.l1MessageCounts(CHAIN_ID), 2);
+        assertEq(hub.allowlistNonces(CHAIN_ID), 1);
         for (uint256 i = 0; i < queueWords.length; i++) {
             assertEq(bytes32(_queueWord(hub, CHAIN_ID, i)), queueWords[i], "queue word");
         }
@@ -188,7 +206,7 @@ contract DomainHubUpgradeTest is DomainTestBase {
         vm.roll(block.number + 1);
         vm.prank(alice);
         hub.sendL1Message{value: DELIVERY_FEE}(CHAIN_ID, bob, hex"");
-        assertEq(hub.l1MessageCounts(CHAIN_ID), 2);
+        assertEq(hub.l1MessageCounts(CHAIN_ID), 3);
     }
 
     /// @dev The EIP-712 domain names the proxy, so validators sign the same digest whichever
