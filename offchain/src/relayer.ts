@@ -34,8 +34,6 @@ export interface DomainRelayerDomain {
   rpcKey: Hex;
   /** Keys of the domain's validators this service signs checkpoints with. */
   validatorKeys: Hex[];
-  /** The domain's spoke. Default: the genesis spoke. */
-  spoke?: Address;
   /** L1 block at or before the domain's first attestation, e.g. the one that registered it. Default 0. */
   scanFromBlock?: bigint;
 }
@@ -65,7 +63,6 @@ export interface DomainRelayerStatus {
 
 interface DomainState {
   config: DomainRelayerDomain;
-  spoke: Address;
   client?: PublicClient;
   relay: RelayState;
   status: DomainRelayerStatus;
@@ -83,7 +80,6 @@ export class DomainRelayer {
     this.log = config.log ?? ((line) => console.log(line));
     this.domains = config.domains.map((domain) => ({
       config: domain,
-      spoke: domain.spoke ?? DOMAIN_SPOKE,
       relay: {},
       status: { chainId: domain.chainId.toString(), attestedHeight: null, checkpoints: 0, relayed: 0, lastError: null },
     }));
@@ -147,7 +143,7 @@ export class DomainRelayer {
             l1,
             domain: client,
             hub,
-            spoke: domain.spoke,
+            spoke: DOMAIN_SPOKE,
             domainChainId: chainId,
             height,
           });
@@ -168,7 +164,7 @@ export class DomainRelayer {
           relayer,
           chain,
           hub,
-          spoke: domain.spoke,
+          spoke: DOMAIN_SPOKE,
           domainChainId: chainId,
           scanFromBlock: domain.config.scanFromBlock,
           deliveryGas: this.config.deliveryGas,

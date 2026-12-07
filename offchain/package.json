@@ -16,9 +16,7 @@
     "checkpoint": "tsx src/checkpoint-cli.ts",
     "relay": "tsx src/relay-cli.ts",
     "encryption-key": "tsx src/encryption-key-cli.ts",
-    "e2e": "tsx e2e/e2e-cli.ts",
-    "e2e:routing": "tsx e2e/e2e-routing-cli.ts",
-    "e2e:bridge": "tsx e2e/e2e-bridge-cli.ts",
+    "e2e": "tsx e2e/e2e-bridge-cli.ts",
     "access-token": "tsx src/access-token-cli.ts"
   },
   "dependencies": {

@@ -3,8 +3,8 @@
 ## Domain setup
 
 `npm run setup` (`src/setup.ts`) brings up a fully L1-sequenced domain end-to-end — deploying the
-hub (an upgradeable proxy owned by `HUB_OWNER`, by default the admin) + L1Bridge, registering the validator set, and seeding the spoke, default token policy and bridge by sequencing their
-creation transactions. `TOKEN_POLICY_OWNER` defaults to the admin; `INITIAL_TOKEN_POLICY`
+hub (an upgradeable proxy owned by `HUB_OWNER`, by default the admin) + L1Bridge, registering the validator set, and seeding the default token policy and bridge by sequencing their
+creation transactions. The spoke needs no deployment: it is in the domain's genesis state at `DOMAIN_SPOKE`. `TOKEN_POLICY_OWNER` defaults to the admin; `INITIAL_TOKEN_POLICY`
 can supply an existing domain policy instead of deploying `DomainAccessRules`. Its unconfigured
 selectors are open. After a token is created, the policy owner can restrict `balanceOf` with
 `SubjectMatch` and mask `1`, and `allowance` with `SubjectMatch` and mask `3`. Setup registers
@@ -120,13 +120,11 @@ which anyone may call for the delivery fee: the hub records the key as an L1 mes
 and the spoke stores it only from such a delivery. Sending to a domain whose key the spoke does
 not hold reverts, so a domain registered without an encryption public key cannot receive domain messages.
 Tracking a sealed message on its destination needs its plaintext, the `{ from, to, data }` it was
-sent with (see `routedMessageDeliveryStatus` below). `npm run e2e:routing` (`e2e/e2e-routing-cli.ts`) runs the
-route against a fresh two-domain devnet whose client provides the precompile (needs
-`ENCRYPTION_PUB_KEY_A` and `ENCRYPTION_PUB_KEY_B`).
+sent with (see `routedMessageDeliveryStatus` below).
 
 ```ts
 import {
-  findBatchForNonce, fetchDomainBatch, proveMessage, isDomainAnchorRecorded,
+  DOMAIN_SPOKE, findBatchForNonce, fetchDomainBatch, proveMessage, isDomainAnchorRecorded,
   domainMessageDeliveryStatus, domainDeliveryEnvelope, routedMessageDeliveryStatus,
 } from "@domain-bridging/prover";
 
@@ -136,8 +134,8 @@ const context = { l1ChainId: L1_CHAIN_ID, hub: HUB_ADDRESS };
 // spoke's events, each id cross-checked against the spoke's stored id at the attested height.
 // Include ALL destinations: filtering the batch before computing its root produces an
 // invalid proof.
-const located = await findBatchForNonce(l1, domainA, HUB_ADDRESS, SPOKE_A, domainAChainId, sourceNonce, { fromBlock, toBlock });
-const batch = await fetchDomainBatch(domainA, SPOKE_A, located, context);
+const located = await findBatchForNonce(l1, domainA, HUB_ADDRESS, DOMAIN_SPOKE, domainAChainId, sourceNonce, { fromBlock, toBlock });
+const batch = await fetchDomainBatch(domainA, DOMAIN_SPOKE, located, context);
 const { message, anchor, proof } = proveMessage(batch, messageId);
 await isDomainAnchorRecorded(l1, message.sourceChainId, anchor, HUB_ADDRESS);
 // Permissionlessly submit hub.relayDomainMessage(message, anchor, proof).
@@ -149,11 +147,11 @@ const status = await domainMessageDeliveryStatus(l1, message, context);
 if (message.destinationChainId === L1_CHAIN_ID) {
   // A failed L1 callback is retried with hub.retryDomainMessage(message).
 } else {
-  // Read deliveryNonce from DomainMessageRouted; SPOKE_B is local client configuration.
+  // Read deliveryNonce from DomainMessageRouted.
   // The envelope is delivered as the plaintext its source spoke sealed: `plaintext` is the
   // { from, to, data } it was sent with.
   const destinationStatus = await routedMessageDeliveryStatus(
-    domainB, message, SPOKE_B, deliveryNonce, plaintext,
+    domainB, message, DOMAIN_SPOKE, deliveryNonce, plaintext,
   ); // "pending" | "failed" | "delivered"
   if (destinationStatus === "failed") {
     const deliveryEnvelope = domainDeliveryEnvelope(message, deliveryNonce, plaintext);
@@ -163,9 +161,9 @@ if (message.destinationChainId === L1_CHAIN_ID) {
 ```
 
 ```ts
-import { fetchL1Messages, l1MessageDeliveryStatus } from "@domain-bridging/prover";
+import { DOMAIN_SPOKE, fetchL1Messages, l1MessageDeliveryStatus } from "@domain-bridging/prover";
 const [deposit] = await fetchL1Messages(l1, DOMAIN_CHAIN_ID, { fromBlock, toBlock }, HUB_ADDRESS);
-await l1MessageDeliveryStatus(domain, deposit, SPOKE_ADDRESS);
+await l1MessageDeliveryStatus(domain, deposit, DOMAIN_SPOKE);
 // "pending" | "delivered" | "failed" for this recorded L1 transport envelope.
 ```
 
@@ -178,17 +176,11 @@ npm run typecheck
 npm run lint
 npm run format        # format TypeScript in src, test and e2e
 npm run format:check  # check formatting without writing files
-npm run e2e:bridge   # token bridge domain A -> L1 -> domain B against a two-domain devnet
-npm run e2e          # deposit, withdrawal, access control and log access; expects a /domain/<id> route on the L1 RPC
-npm run e2e:routing  # sealed domain -> domain route; needs a client that has the encryption precompile
+npm run e2e           # token bridge domain A -> L1 -> domain B against a two-domain devnet
 ```
 
-`npm run e2e:bridge` (`e2e/e2e-bridge-cli.ts`) expects a fresh single-node devnet with one
+`npm run e2e` (`e2e/e2e-bridge-cli.ts`) expects a fresh single-node devnet with one
 `monad-domain` client and one domain RPC per domain: the clients started for the hub address the
 admin's deployment yields, and the admin an operator of both RPCs. The header of that file lists
 the environment it reads. After setup it starts validator and relayer processes and then only
-acts as the user. The other two expect a `/domain/<id>` route on the L1 RPC and a spoke created
-by a sequenced transaction, which `monad-domain` does not provide.
-
-`npm run e2e` (`e2e/e2e-cli.ts`) expects a fresh single-node devnet started with the domain flags
-for `DOMAIN_CHAIN_ID`; the header of that file lists the environment it reads.
+acts as the user.
