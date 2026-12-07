@@ -5,6 +5,8 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  encodeAbiParameters,
+  encodeDeployData,
   encodeFunctionData,
   http,
   parseAbi,
@@ -23,6 +25,7 @@ import {
   signDomainAccessToken,
 } from "../src/chain.js";
 import { getDomainHeader, HUB_CHECKPOINT_ABI, oldestUnattestedPeriod } from "../src/checkpoint.js";
+import { sealBlob } from "../src/encryption.js";
 import { decodeDomainMessage } from "../src/message.js";
 import {
   DOMAIN_MESSAGE_RECORDED_EVENT,
@@ -62,10 +65,12 @@ import { retry } from "./retry.js";
  *   7. no checkpoint is attested while a domain records no input;
  *   8. access control: a policy on the bridged token denies bob's transfer at execution;
  *   9. the hub sends B's encryption public key to A's spoke, and A's spoke seals and records a
- *      message to B; its delivery on B is not checked.
+ *      message to B; its delivery on B is not checked;
+ *  10. sealed blob: alice sends 15 from the L1 to a receiver on B, with bob's address sealed
+ *      offchain for it; the receiver reads 15 and opens bob, whose address never appears on the L1.
  *
- * The clients must provide the encryption precompile: withdrawals take their salt from it, and
- * step 9 seals with it. Step 8 depends on whether the client checks access at execution: it
+ * The clients must provide the encryption precompile: withdrawals take their salt from it, step 9
+ * seals with it and step 10 opens with it. Step 8 depends on whether the client checks access at execution: it
  * reports the outcome and fails only if it is neither possible one.
  *
  * Env:
@@ -120,6 +125,8 @@ const HUB_STATE_ABI = parseAbi([
   "function l1MessageCounts(uint64 domainChainId) view returns (uint256)",
   "function minDeliveryFee(uint256 dataLength) pure returns (uint256)",
   "function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) payable",
+  "function encryptionPubKeys(uint64 domainChainId) view returns (bytes)",
+  "function sendL1Message(uint64 domainChainId, address to, bytes data) payable",
 ]);
 const ACCESS_RULES_ABI = parseAbi([
   "function setAccessControl(address target, bytes4 selector, uint8 mode, uint16 subjectArguments)",
@@ -964,6 +971,87 @@ async function main() {
     );
   }
   console.log("  ok: the spoke sealed and recorded a message for domain B; delivery on B is not checked here");
+
+  // -------------------------------------------------------------------------
+  step("11. sealed blob: an L1 message carries an amount and a recipient only a contract on B can open");
+  // -------------------------------------------------------------------------
+  const receiverArt = loadArtifact("SealedRecipientReceiver.sol", "SealedRecipientReceiver");
+  const receiverDeploy = await sequenceTransaction({
+    l1RpcUrl: L1_RPC_URL,
+    hub,
+    domainChainId: DOMAIN_B,
+    senderKey: ADMIN_KEY,
+    data: encodeDeployData({ abi: receiverArt.abi, bytecode: receiverArt.bytecode, args: [DOMAIN_SPOKE] }),
+    gas: 1_000_000n,
+    domainRpcUrl: DOMAIN_B_RPC_URL,
+    encryptionPubKey: ENCRYPTION_PUB_KEY_B,
+  });
+  const receiverReceipt = await retry(
+    "receiver deployment receipt on domain B",
+    () => domainB.getTransactionReceipt({ hash: receiverDeploy.domainTxHash }).catch(() => null),
+    (r) => r !== null,
+    WAIT_MS,
+  );
+  const receiver = receiverReceipt.contractAddress;
+  if (receiverReceipt.status !== "success" || !receiver) throw new Error("sealed blob: the receiver was not deployed");
+  console.log(`  receiver ${receiver} on domain B`);
+
+  // Alice seals bob's address for the receiver offchain, to the key B published on the hub.
+  const appContext = (await domainB.readContract({
+    address: receiver,
+    abi: receiverArt.abi,
+    functionName: "APP_CONTEXT",
+  })) as Hex;
+  const keyB = (await l1.readContract({
+    address: hub,
+    abi: HUB_STATE_ABI,
+    functionName: "encryptionPubKeys",
+    args: [DOMAIN_B],
+  })) as Hex;
+  const sealedBob = await sealBlob(
+    keyB,
+    encodeAbiParameters([{ type: "address" }], [BOB]),
+    DOMAIN_B,
+    receiver,
+    appContext,
+  );
+  const sendRequest = {
+    account: alice,
+    address: hub,
+    abi: HUB_STATE_ABI,
+    functionName: "sendL1Message",
+    args: [DOMAIN_B, receiver, encodeAbiParameters([{ type: "uint256" }, { type: "bytes" }], [15n, sealedBob])],
+    value: DELIVERY_GAS * (await readDomainGasPrice(l1, hub)),
+  } as const;
+  const sendHash = await aliceWallet.writeContract({
+    ...sendRequest,
+    gas: (await l1.estimateContractGas(sendRequest)) + HUB_INPUT_GAS_HEADROOM,
+  });
+  const sent = await confirm(sendHash, "hub.sendL1Message(B, receiver, (15, sealed bob))");
+  const sentInput = (await l1.getTransaction({ hash: sendHash })).input.toLowerCase();
+  if (sentInput.includes(BOB.slice(2).toLowerCase()))
+    throw new Error("sealed blob: bob's address is in plaintext on the L1");
+  console.log("  ok: bob's address does not appear in the L1 transaction");
+
+  const [sealedMessage] = await fetchL1Messages(
+    l1,
+    DOMAIN_B,
+    { fromBlock: sent.blockNumber, toBlock: sent.blockNumber },
+    hub,
+  );
+  if (!sealedMessage) throw new Error("sealed blob: the hub recorded no message to the receiver");
+  const sealedStatus = await retry(
+    "delivery to the receiver on domain B",
+    () => l1MessageDeliveryStatus(domainB, sealedMessage, DOMAIN_SPOKE),
+    (status) => status !== "pending",
+    WAIT_MS,
+  );
+  // The receiver reverts if the precompile does not open the recipient for it.
+  assertEqual(sealedStatus, "delivered", "delivery to the receiver");
+  const readReceiver = (functionName: "amount" | "recipient") =>
+    domainB.readContract({ address: receiver, abi: receiverArt.abi, functionName });
+  assertEqual((await readReceiver("amount")) as bigint, 15n, "amount the receiver read");
+  assertEqual((await readReceiver("recipient")) as Address, BOB, "recipient the receiver opened");
 
   console.log("\nE2E PASSED: 100 TEST moved from alice on domain A to bob on domain B");
 }

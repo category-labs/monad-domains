@@ -1,10 +1,11 @@
 import { Aes128Gcm, CipherSuite, DhkemX25519HkdfSha256, HkdfSha256 } from "@hpke/core";
-import { bytesToHex, encodeAbiParameters, hexToBytes, type Hex } from "viem";
+import { bytesToHex, encodeAbiParameters, hexToBytes, type Address, type Hex } from "viem";
 
 /**
- * HPKE (RFC 9180, Base mode) encryption of domain transactions to a domain's encryption public key, with
- * empty `info`. Ciphertext format: `enc[32] || AEAD(0x01 || plaintext)`. Domain -> domain
- * messages are sealed on chain by the encryption precompile.
+ * HPKE (RFC 9180, Base mode) encryption to a domain's encryption public key, with empty `info`:
+ * of domain transactions, as `enc[32] || AEAD(0x01 || plaintext)`, and of sealed blobs, as
+ * `enc[32] || AEAD(blob)`. Domain -> domain messages are sealed on chain by the encryption
+ * precompile.
  */
 
 const suite = new CipherSuite({
@@ -38,6 +39,20 @@ function transactionAssociatedData(domainChainId: bigint): Uint8Array {
   );
 }
 
+/**
+ * Associated data of a sealed blob: `abi.encode("monad-sealed-blob-v1", uint64 destinationChainId,
+ * address to, bytes appContext)`, as the encryption precompile's `unseal` rebuilds it, so a blob
+ * opens only for contract `to` on the domain it was sealed for, with the same `appContext`.
+ */
+function blobAssociatedData(destinationChainId: bigint, to: Address, appContext: Hex): Uint8Array {
+  return hexToBytes(
+    encodeAbiParameters(
+      [{ type: "string" }, { type: "uint64" }, { type: "address" }, { type: "bytes" }],
+      ["monad-sealed-blob-v1", destinationChainId, to, appContext],
+    ),
+  );
+}
+
 /** Raised for every encryption and decryption failure. */
 export class EncryptionError extends Error {
   constructor(message: string) {
@@ -66,21 +81,24 @@ export async function generateEncryptionKeyPair(): Promise<EncryptionKeyPair> {
   };
 }
 
-/** Encrypts `0x01 || plaintext` to the encryption public key and returns `enc[32] || aead_output`. */
-async function encrypt(encryptionPubKey: Hex, plaintext: Uint8Array, aad: Uint8Array): Promise<Hex> {
+/**
+ * Encrypts `plaintext`, behind the version byte when `frame` is set, to the encryption public key
+ * and returns `enc[32] || aead_output`.
+ */
+async function encrypt(encryptionPubKey: Hex, plaintext: Uint8Array, aad: Uint8Array, frame = true): Promise<Hex> {
   const publicKeyBytes = hexToBytes(encryptionPubKey);
   if (publicKeyBytes.length !== PUBLIC_KEY_SIZE) {
     throw new EncryptionError("encryption public key must be a 32-byte X25519 public key");
   }
   const recipientPublicKey = await suite.kem.deserializePublicKey(publicKeyBytes);
 
-  const framed = new Uint8Array(plaintext.length + 1);
-  framed[0] = FRAME_VERSION;
-  framed.set(plaintext, 1);
+  const input = new Uint8Array(plaintext.length + (frame ? 1 : 0));
+  if (frame) input[0] = FRAME_VERSION;
+  input.set(plaintext, frame ? 1 : 0);
 
   try {
     // A low-order point yields an all-zero shared secret, which X25519 rejects.
-    const { enc, ct } = await suite.seal({ recipientPublicKey }, framed, aad).catch(() => {
+    const { enc, ct } = await suite.seal({ recipientPublicKey }, input, aad).catch(() => {
       throw new EncryptionError("encryption public key is not a valid X25519 public key");
     });
 
@@ -89,16 +107,17 @@ async function encrypt(encryptionPubKey: Hex, plaintext: Uint8Array, aad: Uint8A
     ciphertext.set(new Uint8Array(ct), enc.byteLength);
     return bytesToHex(ciphertext);
   } finally {
-    framed.fill(0);
+    input.fill(0);
   }
 }
 
 /**
- * Authenticates and decrypts one encrypted payload, returning the frame-stripped plaintext.
+ * Authenticates and decrypts one encrypted payload, returning the plaintext, stripped of its
+ * version byte when `frame` is set.
  * The caller must wipe the returned buffer once done with it. Throws on any failure; the
  * public wrapper collapses every cause into one opaque error.
  */
-async function decrypt(encryptionSecretKey: Hex, ciphertext: Hex, aad: Uint8Array): Promise<Uint8Array> {
+async function decrypt(encryptionSecretKey: Hex, ciphertext: Hex, aad: Uint8Array, frame = true): Promise<Uint8Array> {
   const secretKeyBytes = hexToBytes(encryptionSecretKey);
   const ciphertextBytes = hexToBytes(ciphertext);
 
@@ -115,6 +134,7 @@ async function decrypt(encryptionSecretKey: Hex, ciphertext: Hex, aad: Uint8Arra
     ),
   );
 
+  if (!frame) return opened;
   if (opened.length === 0 || opened[0] !== FRAME_VERSION) {
     opened.fill(0);
     throw new Error("invalid frame");
@@ -163,6 +183,51 @@ export async function decryptTransaction(
   } catch {
     // One opaque error keeps parsing, key and authentication failures indistinguishable, so a
     // caller cannot use this function as a decryption oracle.
+    throw new EncryptionError("decryption failed");
+  }
+}
+
+/**
+ * Seals `blob` for contract `to` on the domain `destinationChainId`, as the encryption
+ * precompile's `seal` does: only `to`, calling the precompile's `unseal` on that domain with the
+ * same `appContext`, can open it. A user seals data this way before sending it in a message.
+ *
+ * @param encryptionPubKey The 32-byte X25519 encryption public key of `destinationChainId`.
+ * @returns `enc[32] || AEAD(blob)`, with no version byte.
+ */
+export async function sealBlob(
+  encryptionPubKey: Hex,
+  blob: Hex,
+  destinationChainId: bigint,
+  to: Address,
+  appContext: Hex,
+): Promise<Hex> {
+  const plaintext = hexToBytes(blob);
+  // Without a version byte in front, an empty blob would be an empty plaintext (see FRAME_VERSION).
+  if (plaintext.length === 0) throw new EncryptionError("a sealed blob cannot be empty");
+  return encrypt(encryptionPubKey, plaintext, blobAssociatedData(destinationChainId, to, appContext), false);
+}
+
+/**
+ * Opens a blob produced by {@link sealBlob}. Provided for tests and local tooling; on a domain,
+ * contract `to` opens it through the encryption precompile's `unseal`.
+ *
+ * @throws {EncryptionError} Always `decryption failed`, whatever went wrong.
+ */
+export async function openBlob(
+  encryptionSecretKey: Hex,
+  sealedBlob: Hex,
+  destinationChainId: bigint,
+  to: Address,
+  appContext: Hex,
+): Promise<Hex> {
+  try {
+    const aad = blobAssociatedData(destinationChainId, to, appContext);
+    const plaintext = await decrypt(encryptionSecretKey, sealedBlob, aad, false);
+    const blob = bytesToHex(plaintext);
+    plaintext.fill(0);
+    return blob;
+  } catch {
     throw new EncryptionError("decryption failed");
   }
 }
