@@ -40,14 +40,14 @@ Everything that enters a domain is pushed by the protocol from L1 events.
 
 **Domain to L1 messages.**
 
-1. A domain contract calls `sendDomainMessage(destinationChainId, to, data, salt)` on the spoke. For the L1 the spoke builds an envelope of source chain, destination chain, sender, target, salt and the payload. For another domain it builds a sealed envelope instead, described below.
+1. A domain contract calls `sendDomainMessage(destinationChainId, to, data)` on the spoke. For the L1 the spoke builds an envelope of source chain, destination chain, sender, target, a salt from the client's encryption precompile and the payload. For another domain it builds a sealed envelope instead, described below.
 2. A batch is defined by two consecutive checkpoints: the message IDs recorded between them, in nonce order, are the leaves of a merkle tree whose root is the anchor. The tree hashes sorted pairs with keccak256, so proofs verify with OpenZeppelin `MerkleProof`, and promotes an odd node unchanged to the next level; a single message is its own root.
 3. Validators sign the anchor together with the block hash. Once a quorum signed, the hub records the anchor.
 4. Anyone calls `relayDomainMessage(message, anchor, proof)` on the hub to execute the message. A message to another domain is queued for that domain instead, and the caller attaches its delivery fee.
 
 **Domain to domain messages.** A message to another domain takes the same four steps, but the L1 only ever sees ciphertext.
 
-1. The spoke seals `abi.encode(sender, target, payload)` to the destination's encryption public key through the client's encryption precompile, and records an envelope whose sender, target and salt are zero and whose data is the ciphertext. It reverts if it does not hold the destination's key, or if the precompile returns something no longer than the plaintext.
+1. The spoke seals `abi.encode(sender, target, payload)` to the destination's encryption public key through the client's encryption precompile, and records an envelope whose sender, target and salt are zero and whose data is the ciphertext. It reverts if it does not hold the destination's key.
 2. The hub forwards a proven envelope as an `EncryptedMessageRecorded` event carrying the source chain, the source nonce and the ciphertext, under the destination's next delivery nonce. It rejects an envelope to a domain that names a sender, a target or a salt, and one bound for a domain without an encryption public key.
 3. The destination client opens the ciphertext and delivers the sender, target and payload it holds through `relayL1Message`, as it delivers an L1 message.
 

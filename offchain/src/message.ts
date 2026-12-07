@@ -1,6 +1,4 @@
-import { randomBytes } from "node:crypto";
 import {
-  bytesToHex,
   decodeAbiParameters,
   encodeAbiParameters,
   encodePacked,
@@ -32,10 +30,6 @@ export interface DomainMessage {
   sourceNonce: bigint;
   salt: Hex;
   data: Hex;
-}
-
-export function generateMessageSalt(): Hex {
-  return bytesToHex(randomBytes(32));
 }
 
 export function hashDomainMessage(message: DomainMessage, context: MessageContext): Hex {

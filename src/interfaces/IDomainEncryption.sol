@@ -4,21 +4,35 @@ pragma solidity ^0.8.24;
 // Address of the execution client's encryption precompile on every domain.
 address constant DOMAIN_ENCRYPTION_PRECOMPILE = 0x0000000000000000000000000000000000001a7e;
 
-/// @notice Encryption precompile of the domain execution client. It reads destination encryption
-/// public keys from the spoke's `encryptionPubKeys` and seals deterministically, so every replica
-/// computes the same ciphertext. Absent on the L1.
+/// @notice Encryption precompile of the domain's execution client, at
+/// `DOMAIN_ENCRYPTION_PRECOMPILE` on every domain and absent on the L1.
+/// Every node executing the domain must get the same results, so the precompile derives its
+/// randomness from the domain's secret seed instead of drawing it at random; without the seed,
+/// nobody can predict it. To give each call different randomness, the client counts the calls
+/// made in each transaction. A call that reverts still counts. A call that halts with an error,
+/// such as running out of gas, is taken off the count again, but it returns nothing, so its
+/// randomness is never seen. Each call's randomness is derived from the seed, the transaction's
+/// sender and nonce, and the count at that call. Simulations, such as `eth_call`, also mix in a
+/// fresh random value, so they never reproduce a real transaction's randomness.
 interface IDomainEncryption {
-    /// @notice Seals `plaintext` to `destinationChainId`'s encryption public key, with the
-    /// executing domain, the destination and `sequenceNumber` (the spoke's source nonce) as
-    /// associated data, so it opens only as that message.
-    /// @dev The randomness MUST be derived from the domain's secret seed, the caller, the
-    /// destination key, the associated data and the whole plaintext. Binding the caller keeps
-    /// any other contract from reproducing a ciphertext the spoke recorded, which would confirm
-    /// a guess of the sender, target and payload it seals. Binding the plaintext matters because
-    /// a reverted send leaves its sequence number to the next one. MUST revert for an unknown
-    /// destination key and on any other failure, never return an empty ciphertext. MUST NOT be
-    /// reachable through DELEGATECALL, CALLCODE or STATICCALL, or with value.
+    // --- Spoke only: these revert for any other caller ---
+
+    /// @notice Spoke only. Encrypts `plaintext` so that only the domain `destinationChainId`
+    /// can decrypt it, with the encryption public key the spoke stores for
+    /// `destinationChainId`. Encrypting the same plaintext twice gives different ciphertexts.
+    /// The ciphertext is bound to this domain, `destinationChainId` and `sequenceNumber`:
+    /// decrypting it with any other values fails, so it cannot be passed off as another message.
+    /// @dev Reverts for any caller but the spoke, for a domain whose key the spoke does not
+    /// hold, for any call that is not a plain CALL without value, and on any other failure.
     function sealMessage(uint64 destinationChainId, uint256 sequenceNumber, bytes calldata plaintext)
         external
         returns (bytes memory ciphertext);
+
+    /// @notice Spoke only. Returns a new, unpredictable salt on every call. The spoke puts one
+    /// in each message to the L1: the message's ID is a hash of the message, and the salt keeps
+    /// anyone from confirming a guess of the message's contents by hashing the guess. It takes
+    /// no arguments: the salt comes from the precompile's randomness, not from the message.
+    /// @dev Reverts for any caller but the spoke and for any call that is not a plain CALL
+    /// without value.
+    function salt() external returns (bytes32);
 }

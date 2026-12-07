@@ -11,6 +11,7 @@ import {MessageLib} from "../../src/libraries/MessageLib.sol";
 import {DomainHub} from "../../src/DomainHub.sol";
 import {DomainSpoke} from "../../src/DomainSpoke.sol";
 import {TestERC20} from "../mocks/TestERC20.sol";
+import {MockDomainEncryption} from "../mocks/MockDomainEncryption.sol";
 import {DomainTestBase} from "../helpers/DomainTestBase.sol";
 
 /// @notice Performs random deposits, withdrawals, and finalizations across a set of
@@ -30,6 +31,7 @@ contract BridgeHandler is DomainTestBase {
     DomainBridge internal immutable DOMAIN_BRIDGE;
     DomainHub internal immutable HUB;
     DomainSpoke internal immutable SPOKE;
+    MockDomainEncryption internal immutable PRECOMPILE;
     TestERC20 internal immutable TOKEN;
 
     struct Deposit {
@@ -67,6 +69,7 @@ contract BridgeHandler is DomainTestBase {
         HUB = _deployHub(address(this));
         _registerDomain(HUB, CHAIN_ID, VALIDATOR_KEY);
         SPOKE = new DomainSpoke(CHAIN_ID, block.chainid, address(HUB));
+        PRECOMPILE = _installEncryptionPrecompile();
 
         L1_BRIDGE = new L1Bridge(HUB, CHAIN_ID);
         DOMAIN_BRIDGE =
@@ -131,18 +134,19 @@ contract BridgeHandler is DomainTestBase {
         address recipient = _pickActor(recipientSeed);
 
         vm.prank(actor);
-        DOMAIN_BRIDGE.bridgeToL1(recipient, address(TOKEN), amount, TEST_SALT);
+        DOMAIN_BRIDGE.bridgeToL1(recipient, address(TOKEN), amount);
 
         // Reconstruct the just-recorded message (the handler mirrors the spoke's nonce
-        // counter) and attest its single-message batch as the validator at the next
-        // checkpoint. The require cross-checks the reconstruction against the anchor.
+        // counter and reads back the salt it got) and attest its single-message batch as the
+        // validator at the next checkpoint. The require cross-checks the reconstruction against
+        // the anchor.
         MessageLib.DomainMessage memory message = MessageLib.DomainMessage({
             sourceChainId: CHAIN_ID,
             destinationChainId: uint64(block.chainid),
             from: address(DOMAIN_BRIDGE),
             to: address(L1_BRIDGE),
             data: MessageLib.encodeTransfer(recipient, address(TOKEN), amount),
-            salt: TEST_SALT,
+            salt: PRECOMPILE.saltAt(PRECOMPILE.salts() - 1),
             sourceNonce: _domainNonce++
         });
         bytes32 anchor = _attestBatch(HUB, SPOKE, VALIDATOR_KEY);
