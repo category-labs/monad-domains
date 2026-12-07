@@ -71,8 +71,6 @@ export interface SetupConfig {
 export interface SetupResult {
   hub: Address;
   l1Bridge: Address;
-  /** The domain's spoke: in the domain's genesis state, at the same address on every domain. */
-  spoke: Address;
   /** Deterministic domain address the seeded transaction deploys to. */
   domainBridge: Address;
   tokenPolicyOwner: Address;
@@ -328,7 +326,6 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
   return {
     hub,
     l1Bridge,
-    spoke,
     domainBridge,
     tokenPolicyOwner,
     initialTokenPolicy,

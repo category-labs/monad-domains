@@ -13,7 +13,6 @@ import { relayPending, type RelayConfig, type RelayState } from "./relay.js";
  *   DOMAIN_CHAIN_ID=...       \  # the source domain
  *   DOMAIN_RPC_URL=...        \  # its RPC
  *   DOMAIN_RPC_KEY=0x...      \  # key of one of its operators: signs the RPC's access token
- *   [SPOKE_ADDRESS=0x...]     \  # its DomainSpoke; default is the genesis spoke
  *   RELAYER_KEY=0x...         \  # L1 account that pays for relayDomainMessage
  *   [SCAN_FROM_BLOCK=0]       \  # L1 block at or before the domain's first attestation
  *   [DELIVERY_GAS=500000]     \  # gas bought for each message forwarded to another domain
@@ -47,7 +46,7 @@ async function main() {
     }),
     chain,
     hub: required("HUB_ADDRESS") as Address,
-    spoke: (process.env.SPOKE_ADDRESS as Address | undefined) ?? DOMAIN_SPOKE,
+    spoke: DOMAIN_SPOKE,
     domainChainId,
   };
   if (process.env.SCAN_FROM_BLOCK) config.scanFromBlock = BigInt(process.env.SCAN_FROM_BLOCK);

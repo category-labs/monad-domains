@@ -168,7 +168,7 @@ export const DEFAULT_MAX_LOG_RANGE = 1000n;
 export interface BatchScanOptions {
   /** Block range per `eth_getLogs` call. Default `DEFAULT_MAX_LOG_RANGE`. */
   maxLogRange?: bigint;
-  /** Lowest domain block worth scanning, e.g. the spoke's deployment block. Default 0. */
+  /** Lowest domain block worth scanning. Default 0. */
   scanFromBlock?: bigint;
   /** Ids read per spoke call when cross-checking against state. */
   idPageSize?: bigint;

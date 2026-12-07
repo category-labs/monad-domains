@@ -20,7 +20,6 @@ import {
  *   DOMAIN_CHAIN_ID=...       \
  *   DOMAIN_RPC_URL=...        \  # the domain's RPC, serving its own chain
  *   DOMAIN_RPC_KEY=0x...      \  # key of an operator of the domain: signs the RPC's access token
- *   [SPOKE_ADDRESS=0x...]     \  # the DomainSpoke on the domain; default is the genesis spoke
  *   VALIDATOR_KEYS=0x..,0x..  \  # keys that sign; usually one
  *   SUBMITTER_KEY=0x...       \  # L1 account that pays for submitStateSignature
  *   [CHECKPOINT_HEIGHT=...]   \  # attest this exact height instead of the one that is due
@@ -38,7 +37,6 @@ async function main() {
   const l1RpcUrl = required("L1_RPC_URL");
   const hub = required("HUB_ADDRESS") as Address;
   const domainChainId = BigInt(required("DOMAIN_CHAIN_ID"));
-  const spoke = (process.env.SPOKE_ADDRESS as Address | undefined) ?? DOMAIN_SPOKE;
   const validatorKeys = required("VALIDATOR_KEYS")
     .split(",")
     .map((k) => k.trim())
@@ -95,7 +93,7 @@ async function main() {
       return false;
     }
 
-    const checkpoint = await buildCheckpoint({ l1, domain, hub, spoke, domainChainId, height });
+    const checkpoint = await buildCheckpoint({ l1, domain, hub, spoke: DOMAIN_SPOKE, domainChainId, height });
     console.log(
       `checkpoint ${checkpoint.domainBlockNumber} (domain block ${checkpoint.domainBlock.number}): ` +
         `block hash ${checkpoint.blockHash}, batch [${checkpoint.fromNonce}, ${checkpoint.toNonce}) anchor ${checkpoint.anchor}`,
