@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {DomainSpoke} from "../src/DomainSpoke.sol";
 import {DomainAccessRules} from "../src/access/DomainAccessRules.sol";
-import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
+import {IDomainAccessControl, IDomainAccessPolicy} from "../src/interfaces/IDomainAccessControl.sol";
 import {TestERC20} from "./mocks/TestERC20.sol";
 import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 
@@ -65,6 +65,10 @@ contract DomainAccessRulesTest is DomainTestBase {
         assertEq(address(rules.SPOKE()), address(spoke));
         vm.expectRevert(DomainAccessRules.ZeroSpoke.selector);
         new DomainAccessRules(IDomainAccessControl(address(0)));
+    }
+
+    function testFuzz_tableAcceptsEveryTarget(address target, address setter) public view {
+        assertEq(rules.acceptPolicyTarget(target, setter), IDomainAccessPolicy.acceptPolicyTarget.selector);
     }
 
     function test_rulesApplyOnlyOnceNamedAsThePolicy() public {
