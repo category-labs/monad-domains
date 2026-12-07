@@ -96,6 +96,41 @@ export function decodeEncryptionPubKey(data: Hex): { domainChainId: bigint; encr
   return { domainChainId, encryptionPubKey };
 }
 
+/** Mirrors `MessageLib.Allowlist`. */
+export const Allowlist = { Senders: 0, Deployers: 1 } as const;
+export type Allowlist = (typeof Allowlist)[keyof typeof Allowlist];
+
+/** Mirrors `MessageLib.AllowlistUpdate`: one change to an allowlist, as the domain's validators sign it. */
+export interface AllowlistUpdate {
+  nonce: bigint;
+  list: Allowlist;
+  enforced: boolean;
+  added: readonly Address[];
+  /** Applied after `added`: an account in both arrays ends up off the list. */
+  removed: readonly Address[];
+}
+
+/** Mirrors `MessageLib.ALLOWLIST_UPDATE_TAG`: the first word of an allowlist update payload. */
+export const ALLOWLIST_UPDATE_TAG = 1n << 64n;
+
+const ALLOWLIST_UPDATE_PARAMS = parseAbiParameters(
+  "uint256 tag, (uint256 nonce, uint8 list, bool enforced, address[] added, address[] removed) update",
+);
+
+/** Mirrors `MessageLib.encodeAllowlistUpdate`: the payload of the hub's allowlist update message to a spoke. */
+export function encodeAllowlistUpdate(update: AllowlistUpdate): Hex {
+  return encodeAbiParameters(ALLOWLIST_UPDATE_PARAMS, [ALLOWLIST_UPDATE_TAG, update]);
+}
+
+/** Mirrors `MessageLib.decodeAllowlistUpdate`, and rejects a payload that does not start with the tag. */
+export function decodeAllowlistUpdate(data: Hex): AllowlistUpdate {
+  const [tag, update] = decodeAbiParameters(ALLOWLIST_UPDATE_PARAMS, data);
+  if (tag !== ALLOWLIST_UPDATE_TAG) throw new Error("allowlist: not an allowlist update");
+  const { list } = update;
+  if (list !== Allowlist.Senders && list !== Allowlist.Deployers) throw new Error(`allowlist: unknown list ${list}`);
+  return { ...update, list };
+}
+
 /**
  * The delivery a forwarded envelope becomes on its destination, under the nonce the destination
  * queue assigned. The envelope is sealed, so the caller supplies the plaintext.
