@@ -75,30 +75,35 @@ contract DomainAccessRules is IDomainAccessPolicy {
 
     /// @inheritdoc IDomainAccessPolicy
     /// @dev Applies the rule stored for `context` and the calldata selector; no rule means allow.
+    /// For `SubjectMatch`, checks the listed calldata arguments before `approvedReaders` so a
+    /// matching subject avoids an extra storage read inside the client's gas stipend.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
         bytes4 selector = data.length < 4 ? bytes4(0) : bytes4(data[:4]);
         AccessRule memory rule = accessControl[context][selector];
         if (rule.mode == AccessMode.Open) return true;
-        if (approvedReaders[context][selector][caller]) return true;
-        if (rule.mode == AccessMode.ReadersOnly) return false;
-
-        // The caller must be the address in one of the rule's listed argument words. Listed
-        // words are visited by increasing offset, so the first one the calldata does not reach
-        // in full ends the scan. Every reached listed word must be a canonical ABI address,
-        // rejected rather than truncated, even when another listed word already matched.
-        bool matched;
-        uint256 subjects = rule.subjectArguments;
-        for (uint256 offset = 4; subjects != 0; (offset, subjects) = (offset + 32, subjects >> 1)) {
-            if ((subjects & 1) == 0) continue;
-            if (data.length < offset + 32) break;
-            uint256 word;
-            assembly ("memory-safe") {
-                word := calldataload(add(data.offset, offset))
+        if (rule.mode == AccessMode.SubjectMatch) {
+            // Admit a caller matching one of the rule's listed argument words. Listed words are
+            // visited by increasing offset, so the first one the calldata does not reach in full
+            // ends the scan. Every reached listed word must be a canonical ABI address, rejected
+            // rather than truncated, even when another listed word already matched.
+            bool matched;
+            uint256 subjects = rule.subjectArguments;
+            for (uint256 offset = 4; subjects != 0; (offset, subjects) = (offset + 32, subjects >> 1)) {
+                if ((subjects & 1) == 0) continue;
+                if (data.length < offset + 32) break;
+                uint256 word;
+                assembly ("memory-safe") {
+                    word := calldataload(add(data.offset, offset))
+                }
+                if (word > type(uint160).max) {
+                    matched = false;
+                    break;
+                }
+                // forge-lint: disable-next-line(unsafe-typecast)
+                if (address(uint160(word)) == caller) matched = true;
             }
-            if (word > type(uint160).max) return false;
-            // forge-lint: disable-next-line(unsafe-typecast)
-            if (address(uint160(word)) == caller) matched = true;
+            if (matched) return true;
         }
-        return matched;
+        return approvedReaders[context][selector][caller];
     }
 }
