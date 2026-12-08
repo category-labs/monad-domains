@@ -52,9 +52,9 @@ library InputQueue {
     uint8 internal constant BLOCK = 4;
 
     /// @dev Words of the first page.
-    uint256 internal constant LATEST = 0;
+    uint256 private constant LATEST = 0;
     uint256 internal constant STATE = 1;
-    uint256 internal constant CONFIG = 2;
+    uint256 private constant CONFIG = 2;
     uint256 private constant TABLE = 3;
     uint256 private constant DATA = 128;
 
@@ -73,16 +73,78 @@ library InputQueue {
         return uint256(keccak256(abi.encode(domainChainId, "monad.domains.input-queue"))) & ~uint256(0x7f);
     }
 
-    function load(uint256 queue, uint256 word) internal view returns (uint256 value) {
+    function load(uint256 queue, uint256 word) private view returns (uint256 value) {
         assembly ("memory-safe") {
             value := sload(add(queue, word))
         }
     }
 
-    function store(uint256 queue, uint256 word, uint256 value) internal {
+    function store(uint256 queue, uint256 word, uint256 value) private {
         assembly ("memory-safe") {
             sstore(add(queue, word), value)
         }
+    }
+
+    function loadLatest(uint256 queue) internal view returns (uint256) {
+        return load(queue, LATEST);
+    }
+
+    function storeLatest(uint256 queue, uint256 latest) internal {
+        store(queue, LATEST, latest);
+    }
+
+    /// @dev Latest block word of `domainBlock`, opened in L1 block `l1Block` with zero usage.
+    function openLatest(uint64 l1Block, uint64 domainBlock) internal pure returns (uint256) {
+        return (uint256(l1Block) << 64) | domainBlock;
+    }
+
+    /// @dev `latest` with its block usage counts set to `gasSold` and `blockInputWords`.
+    function withUsage(uint256 latest, uint64 gasSold, uint64 blockInputWords) internal pure returns (uint256) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return (uint256(gasSold) << 192) | (uint256(blockInputWords) << 128) | uint128(latest);
+    }
+
+    function latestGasSold(uint256 latest) internal pure returns (uint64) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint64(latest >> 192);
+    }
+
+    function latestInputWords(uint256 latest) internal pure returns (uint64) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint64(latest >> 128);
+    }
+
+    function latestL1Block(uint256 latest) internal pure returns (uint64) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint64(latest >> 64);
+    }
+
+    function latestDomainBlock(uint256 latest) internal pure returns (uint64) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint64(latest);
+    }
+
+    function loadConfig(uint256 queue) internal view returns (uint256) {
+        return load(queue, CONFIG);
+    }
+
+    function storeConfig(uint256 queue, uint64 checkpointInterval, uint8 maxUnattestedPeriods)
+        internal
+        returns (uint256 config)
+    {
+        config = (uint256(maxUnattestedPeriods) << 64) | checkpointInterval;
+        store(queue, CONFIG, config);
+    }
+
+    function unpackConfig(uint256 config)
+        internal
+        pure
+        returns (uint64 checkpointInterval, uint8 maxUnattestedPeriods)
+    {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        checkpointInterval = uint64(config);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        maxUnattestedPeriods = uint8(config >> 64);
     }
 
     function loadState(uint256 queue) internal view returns (State memory state) {
