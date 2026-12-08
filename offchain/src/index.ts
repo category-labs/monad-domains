@@ -21,6 +21,8 @@ export {
   decryptTransaction,
   encryptTransaction,
   generateEncryptionKeyPair,
+  openBlob,
+  sealBlob,
   type EncryptionKeyPair,
 } from "./encryption.js";
 export {

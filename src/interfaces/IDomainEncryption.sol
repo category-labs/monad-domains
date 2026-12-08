@@ -35,4 +35,24 @@ interface IDomainEncryption {
     /// @dev Reverts for any caller but the spoke and for any call that is not a plain CALL
     /// without value.
     function salt() external returns (bytes32);
+
+    // --- Any contract ---
+
+    /// @notice Encrypts `blob` with the encryption public key the spoke stores for
+    /// `destinationChainId`, so that only contract `to` on `destinationChainId` can decrypt it,
+    /// by calling `unseal` with the same `appContext`. `appContext` is whatever the application
+    /// binds the blob to, such as what the blob is for. Sealing the same blob twice gives
+    /// different sealed blobs.
+    /// @dev Reverts for a domain whose key the spoke does not hold, for any call that is not a
+    /// plain CALL without value, and on any other failure.
+    function seal(bytes calldata blob, uint64 destinationChainId, address to, bytes calldata appContext)
+        external
+        returns (bytes memory sealedBlob);
+
+    /// @notice Decrypts `sealedBlob` for the calling contract. It opens only on the domain the
+    /// blob was sealed for, only when called by the contract named as `to`, and only with the
+    /// same `appContext`.
+    /// @dev Reverts with no data if the blob does not open, and for any call that is not a plain
+    /// CALL without value.
+    function unseal(bytes calldata sealedBlob, bytes calldata appContext) external returns (bytes memory blob);
 }

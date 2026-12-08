@@ -7,6 +7,8 @@ import {
   decryptTransaction,
   encryptTransaction,
   generateEncryptionKeyPair,
+  openBlob,
+  sealBlob,
 } from "../src/encryption.js";
 import {
   encryptionPubKeyFromPem,
@@ -159,4 +161,19 @@ test("the wire format matches the domain encryption profile", async () => {
     await decryptTransaction(encryptionSecretKeyFromPem(CLIENT_KEY_PEM), CLIENT_DOMAIN, CLIENT_PAYLOAD),
     "0x02c0",
   );
+});
+
+test("a sealed blob opens only for its domain, contract and application context", async () => {
+  const { publicKey, secretKey } = await generateEncryptionKeyPair();
+  const blob = "0xab" as Hex;
+  const appContext = "0xcd" as Hex;
+  const sealed = await sealBlob(publicKey, blob, DOMAIN_CHAIN_ID, TO, appContext);
+  // No version byte, unlike a transaction: the client's own seal vector is 49 bytes for a 1-byte blob.
+  assert.equal(hexToBytes(sealed).length, 32 + 1 + 16);
+  assert.equal(await openBlob(secretKey, sealed, DOMAIN_CHAIN_ID, TO, appContext), blob);
+  await expectDecryptionFailure(openBlob(secretKey, sealed, DOMAIN_CHAIN_ID + 1n, TO, appContext));
+  await expectDecryptionFailure(
+    openBlob(secretKey, sealed, DOMAIN_CHAIN_ID, "0x0000000000000000000000000000000000001234", appContext),
+  );
+  await expectDecryptionFailure(openBlob(secretKey, sealed, DOMAIN_CHAIN_ID, TO, "0xce"));
 });
