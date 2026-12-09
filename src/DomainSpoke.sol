@@ -29,9 +29,11 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Hub address bound into every outbound message ID.
     address public immutable HUB;
 
-    // Storage layout: the domain RPC reads `policyOwners` (slot 2) and `logReaders` (slot 6)
-    // and the encryption precompile reads `encryptionPubKeys` (slot 7) directly from state, so
-    // these declarations must not be reordered.
+    // Storage layout: the domain execution client and RPC read `policyOwners` (slot 2),
+    // `accessPolicies` (slot 3), `logReaders` (slot 6), `codeAccess` (slot 8), `codeReaders`
+    // (slot 9) and `codeBorrowers` (slot 10) directly from state, and the encryption precompile
+    // reads `encryptionPubKeys` (slot 7) directly from state, so these declarations must not be
+    // reordered.
 
     /// @notice Number of domain-origin messages recorded so far; the nonce the next one gets.
     uint256 public domainMessageCount;
@@ -52,6 +54,14 @@ contract DomainSpoke is IDomainSpoke {
     mapping(address target => mapping(address reader => bool allowed)) public logReaders;
     /// @notice Encryption public key of each other domain, as the hub last sent it.
     mapping(uint64 domainChainId => bytes32 encryptionPubKey) public encryptionPubKeys;
+    /// @notice Explicit code-access mode of each contract; defaults to `CodeAccess.Default`.
+    mapping(address target => CodeAccess access) public codeAccess;
+    /// @notice Accounts besides the target itself and its policy owner allowed to inspect a
+    /// contract's bytecode (`EXTCODE*`, `eth_getCode`) when its code is private.
+    mapping(address target => mapping(address reader => bool allowed)) public codeReaders;
+    /// @notice Foreign execution contexts (`msg.recipient != target`) allowed to borrow a
+    /// contract's bytecode (`DELEGATECALL`, `CALLCODE`, EIP-7702) when its code is private.
+    mapping(address target => mapping(address borrower => bool allowed)) public codeBorrowers;
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = policyOwners[target];
@@ -118,6 +128,48 @@ contract DomainSpoke is IDomainSpoke {
     function setLogReader(address target, address reader, bool allowed) external onlyPolicyOwner(target) {
         logReaders[target][reader] = allowed;
         emit LogReaderSet(target, reader, allowed);
+    }
+
+    function setCodeAccess(address target, CodeAccess access) external onlyPolicyOwner(target) {
+        codeAccess[target] = access;
+        emit CodeAccessSet(target, access);
+    }
+
+    function setCodeReader(address target, address reader, bool allowed) external onlyPolicyOwner(target) {
+        require(reader != address(0), ZeroAddress());
+        codeReaders[target][reader] = allowed;
+        emit CodeReaderSet(target, reader, allowed);
+    }
+
+    function setCodeBorrower(address target, address borrower, bool allowed) external onlyPolicyOwner(target) {
+        require(borrower != address(0), ZeroAddress());
+        codeBorrowers[target][borrower] = allowed;
+        emit CodeBorrowerSet(target, borrower, allowed);
+    }
+
+    function isCodePrivate(address target) external view returns (bool) {
+        return _isCodePrivate(target);
+    }
+
+    function canReadCode(address reader, address target) external view returns (bool) {
+        if (reader == target) return true;
+        if (!_isCodePrivate(target)) return true;
+        address policyOwner = policyOwners[target];
+        if (policyOwner != address(0) && reader == policyOwner) return true;
+        return codeReaders[target][reader];
+    }
+
+    function canBorrowCode(address borrower, address target) external view returns (bool) {
+        if (borrower == target) return true;
+        if (!_isCodePrivate(target)) return true;
+        return codeBorrowers[target][borrower];
+    }
+
+    function _isCodePrivate(address target) internal view returns (bool) {
+        CodeAccess access = codeAccess[target];
+        if (access == CodeAccess.Public) return false;
+        if (access == CodeAccess.Private) return true;
+        return accessPolicies[target] != address(0);
     }
 
     /// @notice Ask the policy named for `context`; no policy means allow.
