@@ -21,9 +21,9 @@ import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 /// (played here by the test) opens it into the delivery `relayL1Message` executes.
 /// forge-config: default.isolate = false
 contract NativeRoutingTest is DomainTestBase {
-    uint64 internal constant A = 7777;
-    uint64 internal constant B = 8888;
-    uint64 internal constant C = 9999;
+    uint64 internal A;
+    uint64 internal B;
+    uint64 internal C;
     uint256 internal constant L1 = 1;
     uint256 internal constant KEY = 0xA11CE;
     DomainHub internal hub;
@@ -42,9 +42,9 @@ contract NativeRoutingTest is DomainTestBase {
     function setUp() public {
         vm.chainId(L1);
         hub = _deployHub(address(this));
-        _register(hub, A);
-        _registerDomain(hub, B, KEY);
-        _registerDomain(hub, C, KEY);
+        A = _registerDomain(hub, "A", KEY);
+        B = _registerDomain(hub, "B", KEY);
+        C = _registerDomain(hub, "C", KEY);
         spokeA = new DomainSpoke(A, L1, address(hub));
         spokeB = new DomainSpoke(B, L1, address(hub));
         receiver = new CrossDomainReceiver(address(spokeB), A, alice);
@@ -54,10 +54,6 @@ contract NativeRoutingTest is DomainTestBase {
         _deliverEncryptionPubKey(hub, spokeA, C);
         vm.deal(makeAddr("relayer"), 100 ether);
         vm.deal(alice, 100 ether);
-    }
-
-    function _register(DomainHub h, uint64 chain) internal {
-        _registerDomain(h, chain, KEY);
     }
 
     /// @dev Attests an arbitrary `anchor` for `source` at its next scheduled height.
@@ -387,11 +383,11 @@ contract NativeRoutingTest is DomainTestBase {
         MessageLib.DomainMessage memory message = _send(address(receiver), hex"");
         bytes32 anchor = _attestBatch(hub, spokeA, KEY);
         DomainHub other = _deployHub(address(this));
-        _register(other, A);
-        _register(other, B);
-        _post(other, A, anchor);
+        // Even an attested root computed for another hub cannot prove the message here.
+        bytes32 otherAnchor = MessageLib.hashDomainMessage(message, L1, address(other));
+        _post(hub, A, otherAnchor);
         vm.expectRevert(IDomainHub.InvalidProof.selector);
-        other.relayDomainMessage(message, anchor, new bytes32[](0));
+        hub.relayDomainMessage(message, otherAnchor, new bytes32[](0));
         vm.chainId(2);
         vm.expectRevert(IDomainHub.InvalidProof.selector);
         hub.relayDomainMessage(message, anchor, new bytes32[](0));

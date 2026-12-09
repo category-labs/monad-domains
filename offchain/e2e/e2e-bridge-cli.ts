@@ -9,6 +9,7 @@ import {
   http,
   parseAbi,
   parseEventLogs,
+  toHex,
   type Address,
   type Hex,
   type PublicClient,
@@ -70,7 +71,8 @@ import { retry } from "./retry.js";
  *
  * Env:
  *   L1_RPC_URL                      default http://localhost:8080
- *   DOMAIN_A_CHAIN_ID / _B_         default 85679 / 151215
+ *   DOMAIN_A_SALT / DOMAIN_B_SALT   bytes32 salts, default 1 / 2
+ *   DOMAIN_A_CHAIN_ID / _B_         optional expected IDs of the configured clients
  *   DOMAIN_A_RPC_URL / _B_          default http://localhost:8181 / :8182
  *   ENCRYPTION_PUB_KEY_A / _B       required: the public keys of the clients' PEMs
  *   CHECKPOINT_INTERVAL             L1 blocks between checkpoints, default 20
@@ -80,8 +82,6 @@ import { retry } from "./retry.js";
  */
 
 const L1_RPC_URL = process.env.L1_RPC_URL ?? "http://localhost:8080";
-const DOMAIN_A = BigInt(process.env.DOMAIN_A_CHAIN_ID ?? String((1n << 16n) | 20143n));
-const DOMAIN_B = BigInt(process.env.DOMAIN_B_CHAIN_ID ?? String((2n << 16n) | 20143n));
 const DOMAIN_A_RPC_URL = process.env.DOMAIN_A_RPC_URL ?? "http://localhost:8181";
 const DOMAIN_B_RPC_URL = process.env.DOMAIN_B_RPC_URL ?? "http://localhost:8182";
 const ENCRYPTION_PUB_KEY_A = process.env.ENCRYPTION_PUB_KEY_A as Hex | undefined;
@@ -212,10 +212,6 @@ async function main() {
   const l1 = createPublicClient({ chain: l1Chain, transport: http(L1_RPC_URL) });
   const adminWallet = createWalletClient({ account: admin, chain: l1Chain, transport: http(L1_RPC_URL) });
   const aliceWallet = createWalletClient({ account: alice, chain: l1Chain, transport: http(L1_RPC_URL) });
-  // The admin operates both domain RPCs, which serve an operator every method.
-  const domainA = await domainClient(DOMAIN_A, DOMAIN_A_RPC_URL, ADMIN_KEY);
-  const domainB = await domainClient(DOMAIN_B, DOMAIN_B_RPC_URL, ADMIN_KEY);
-  console.log("L1 chain id:", l1Chain.id, "domain A:", DOMAIN_A.toString(), "domain B:", DOMAIN_B.toString());
 
   const l1BridgeArt = loadArtifact("L1Bridge.sol", "L1Bridge");
   const domainBridgeArt = loadArtifact("DomainBridge.sol", "DomainBridge");
@@ -246,7 +242,8 @@ async function main() {
   const setupA = await setupDomain({
     l1RpcUrl: L1_RPC_URL,
     adminKey: ADMIN_KEY,
-    domainChainId: DOMAIN_A,
+    salt: (process.env.DOMAIN_A_SALT ?? toHex(1, { size: 32 })) as Hex,
+    domainChainId: process.env.DOMAIN_A_CHAIN_ID ? BigInt(process.env.DOMAIN_A_CHAIN_ID) : undefined,
     validators: validatorsA,
     quorum: 2n,
     checkpointInterval: CHECKPOINT_INTERVAL,
@@ -260,12 +257,19 @@ async function main() {
     l1RpcUrl: L1_RPC_URL,
     adminKey: ADMIN_KEY,
     existingHub: hub,
-    domainChainId: DOMAIN_B,
+    salt: (process.env.DOMAIN_B_SALT ?? toHex(2, { size: 32 })) as Hex,
+    domainChainId: process.env.DOMAIN_B_CHAIN_ID ? BigInt(process.env.DOMAIN_B_CHAIN_ID) : undefined,
     validators: [validatorB],
     quorum: 1n,
     checkpointInterval: CHECKPOINT_INTERVAL,
     encryptionPubKey: ENCRYPTION_PUB_KEY_B,
   });
+  const DOMAIN_A = setupA.domainChainId;
+  const DOMAIN_B = setupB.domainChainId;
+  // The admin operates both domain RPCs, which serve an operator every method.
+  const domainA = await domainClient(DOMAIN_A, DOMAIN_A_RPC_URL, ADMIN_KEY);
+  const domainB = await domainClient(DOMAIN_B, DOMAIN_B_RPC_URL, ADMIN_KEY);
+  console.log("L1 chain id:", l1Chain.id, "domain A:", DOMAIN_A.toString(), "domain B:", DOMAIN_B.toString());
   const context = { l1ChainId: BigInt(l1Chain.id), hub };
 
   // Each domain's client creates its db, with the spoke in it, when it derives the registering

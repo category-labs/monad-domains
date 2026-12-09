@@ -144,12 +144,16 @@ abstract contract DomainTestBase is Test {
     // Registration
     // ---------------------------------------------------------------------
 
-    /// @dev Registers `chainId` with the validators behind `keys`, the test contract as fee
+    /// @dev Registers a domain for `salt` with the validators behind `keys`, the test contract as fee
     /// recipient, `_encryptionPubKey(chainId)` as the encryption public key and the shared
     /// checkpoint interval.
-    function _registerDomain(DomainHub hub, uint64 chainId, uint256[] memory keys, uint256 quorum) internal {
-        hub.registerDomain(
-            chainId,
+    function _registerDomain(DomainHub hub, bytes32 salt, uint256[] memory keys, uint256 quorum)
+        internal
+        returns (uint64)
+    {
+        uint64 chainId = hub.deriveChainId(address(this), salt);
+        return hub.registerDomain(
+            salt,
             _addresses(keys),
             quorum,
             address(this),
@@ -160,8 +164,8 @@ abstract contract DomainTestBase is Test {
     }
 
     /// @dev Single validator, quorum 1.
-    function _registerDomain(DomainHub hub, uint64 chainId, uint256 key) internal {
-        _registerDomain(hub, chainId, _keys(key), 1);
+    function _registerDomain(DomainHub hub, bytes32 salt, uint256 key) internal returns (uint64) {
+        return _registerDomain(hub, salt, _keys(key), 1);
     }
 
     /// @dev A well-formed, domain-specific encryption public key: 32 bytes, the size of an X25519

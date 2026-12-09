@@ -10,7 +10,7 @@ import {TestERC20, FeeOnTransferERC20, GasHeavyERC20} from "../mocks/TestERC20.s
 import {DomainTestBase} from "../helpers/DomainTestBase.sol";
 
 contract L1BridgeTest is DomainTestBase {
-    uint64 internal constant CHAIN_ID = 7777;
+    uint64 internal CHAIN_ID;
     address internal constant DOMAIN_BRIDGE = address(0xB41D6E);
     uint256 internal constant VALIDATOR_KEY = 0xA11CE;
 
@@ -23,7 +23,7 @@ contract L1BridgeTest is DomainTestBase {
 
     function setUp() public {
         hub = _deployHub(address(this));
-        _registerDomain(hub, CHAIN_ID, VALIDATOR_KEY);
+        CHAIN_ID = _registerDomain(hub, "primary", VALIDATOR_KEY);
 
         bridge = new L1Bridge(hub, CHAIN_ID);
         bridge.registerDomainBridge(DOMAIN_BRIDGE);
@@ -322,12 +322,12 @@ contract L1BridgeTest is DomainTestBase {
     function test_withdraw_otherDomainCannotReleaseCollateral() public {
         token.mint(address(bridge), 100 ether);
         MessageLib.DomainMessage memory message = _anchoredWithdrawal(bob, 40 ether, 0);
-        _registerDomain(hub, 8888, VALIDATOR_KEY);
-        message.sourceChainId = 8888;
+        uint64 otherChainId = _registerDomain(hub, "other", VALIDATOR_KEY);
+        message.sourceChainId = otherChainId;
         bytes32 otherHash = _hash(message);
-        _anchor(8888, otherHash);
+        _anchor(otherChainId, otherHash);
         assertFalse(hub.relayDomainMessage(message, otherHash, new bytes32[](0)));
-        assertTrue(hub.failedDomainMessages(8888, otherHash));
+        assertTrue(hub.failedDomainMessages(otherChainId, otherHash));
         assertEq(token.balanceOf(bob), 0);
         message.sourceChainId = CHAIN_ID;
         assertTrue(hub.relayDomainMessage(message, _hash(message), new bytes32[](0)));

@@ -89,8 +89,8 @@ interface IDomainHub {
         uint256 fee
     );
 
-    /// @notice The domain chain id matches the L1 chain id.
-    error L1ChainIdNotAllowed();
+    /// @notice The L1 chain ID is not below 2^51, where derived domain chain IDs start.
+    error UnsupportedL1ChainId(uint256 l1ChainId);
     /// @notice The callback target address is zero.
     error ZeroTarget();
     /// @notice The hub already has a domain with this chain id.
@@ -209,7 +209,10 @@ interface IDomainHub {
     /// one word plus one per 31 payload bytes; a call that would exceed it MUST revert.
     function DOMAIN_BLOCK_WORD_LIMIT() external view returns (uint256);
 
-    /// @notice Registers an L1-sequenced `domainChainId` with its validator set, the quorum of
+    /// @notice Predicts the ID for a registration by `creator` with `salt` on this hub.
+    function deriveChainId(address creator, bytes32 salt) external view returns (uint64);
+
+    /// @notice Registers and returns the chain ID derived from the caller and `salt`, with the quorum of
     /// validator signatures required to advance the state, the recipient of sequencing fees,
     /// the encryption public key senders encrypt to (32-byte X25519 public key),
     /// the checkpoint interval attested block numbers must be multiples of, and how many
@@ -220,14 +223,14 @@ interface IDomainHub {
     /// zero interval, a period limit outside 1 to 50 and an encryption public key that is
     /// not 32 bytes or is all zero.
     function registerDomain(
-        uint64 domainChainId,
+        bytes32 salt,
         address[] calldata validators,
         uint256 quorum,
         address feeRecipient,
         bytes calldata encryptionPubKey,
         uint64 checkpointInterval,
         uint8 maxUnattestedPeriods
-    ) external;
+    ) external returns (uint64 domainChainId);
 
     function isDomainRegistered(uint64 domainChainId) external view returns (bool);
     function getValidators(uint64 domainChainId) external view returns (address[] memory);

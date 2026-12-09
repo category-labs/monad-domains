@@ -15,7 +15,7 @@ import {DomainHubV2} from "./mocks/DomainHubV2.sol";
 /// @notice The hub behind its proxy: who may upgrade it, what an upgrade must keep (address,
 /// state, input queue and the digest validators sign) and what it may replace.
 contract DomainHubUpgradeTest is DomainTestBase {
-    uint64 internal constant CHAIN_ID = 7777;
+    uint64 internal CHAIN_ID;
     uint256 internal constant VALIDATOR_KEY = 0xA11CE;
     address internal constant L1_SYSTEM_SENDER = 0x6f49a8F621353f12378d0046E7d7e4b9B249DC9e;
 
@@ -30,7 +30,7 @@ contract DomainHubUpgradeTest is DomainTestBase {
     function setUp() public {
         hub = _deployHub(owner);
         implementation = _implementation();
-        _registerDomain(hub, CHAIN_ID, VALIDATOR_KEY);
+        CHAIN_ID = _registerDomain(hub, "primary", VALIDATOR_KEY);
         vm.deal(alice, 100 ether);
         vm.roll(100);
     }

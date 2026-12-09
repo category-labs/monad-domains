@@ -6,7 +6,7 @@ import { setupDomain, type SetupConfig } from "./setup.js";
  *
  *   L1_RPC_URL=...          \
  *   ADMIN_KEY=0x...         \  # deploys hub + L1Bridge and registers the domain; L1Bridge owner
- *   DOMAIN_CHAIN_ID=..   \
+ *   DOMAIN_SALT=0x..       \
  *   VALIDATORS=0x..,0x..    \  # comma-separated
  *   QUORUM=2                \
  *   ENCRYPTION_PUB_KEY=0x.. \  # encryption public key: published on the hub, encrypts the seeded txs
@@ -32,7 +32,7 @@ function main() {
   const config: SetupConfig = {
     l1RpcUrl: required("L1_RPC_URL"),
     adminKey: required("ADMIN_KEY") as Hex,
-    domainChainId: BigInt(required("DOMAIN_CHAIN_ID")),
+    salt: required("DOMAIN_SALT") as Hex,
     validators: required("VALIDATORS")
       .split(",")
       .map((a) => a.trim())
@@ -40,6 +40,7 @@ function main() {
     quorum: BigInt(required("QUORUM")),
     encryptionPubKey: required("ENCRYPTION_PUB_KEY") as Hex,
   };
+  if (process.env.DOMAIN_CHAIN_ID) config.domainChainId = BigInt(process.env.DOMAIN_CHAIN_ID);
   if (process.env.EXISTING_HUB_ADDRESS) config.existingHub = process.env.EXISTING_HUB_ADDRESS as Address;
   if (process.env.HUB_OWNER) config.hubOwner = process.env.HUB_OWNER as Address;
   if (process.env.SEED_DEPLOYER_KEY) config.seedDeployerKey = process.env.SEED_DEPLOYER_KEY as Hex;
@@ -57,7 +58,7 @@ function main() {
 main()
   .then((result) => {
     console.log("\nSetup complete:");
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({ ...result, domainChainId: result.domainChainId.toString() }, null, 2));
   })
   .catch((error) => {
     console.error(error instanceof Error ? error.message : error);

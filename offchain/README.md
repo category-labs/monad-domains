@@ -11,6 +11,10 @@ selectors are open. After a token is created, the policy owner can restrict `bal
 `SubjectMatch` and mask `1`, and `allowance` with `SubjectMatch` and mask `3`. Setup registers
 policy ownership and installs the policy; it does not configure per-token read rules.
 
+Set `DOMAIN_SALT` to a 32-byte hex value. Setup reads the derived chain ID from the hub and prints
+it for the execution client, RPC, validators, and relayer. Set `DOMAIN_CHAIN_ID` before setup
+to verify the ID of an already configured client.
+
 ## Fees
 
 Every sequencing or message call on the hub carries a fee in L1 native tokens for the domain's fee
@@ -183,5 +187,6 @@ npm run e2e           # token bridge domain A -> L1 -> domain B against a two-do
 `npm run e2e` (`e2e/e2e-bridge-cli.ts`) expects a fresh single-node devnet with one
 `monad-domain` client and one domain RPC per domain: the clients started for the hub address the
 admin's deployment yields, and the admin an operator of both RPCs. The header of that file lists
-the environment it reads. After setup it starts validator and relayer processes and then only
+the environment it reads. On the default devnet (L1 ID 20143), the default salts 1 and 2
+derive IDs `2454578663023603` and `2508535848410214` for clients A and B. After setup it starts validator and relayer processes and then only
 acts as the user.

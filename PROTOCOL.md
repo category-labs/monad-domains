@@ -21,7 +21,14 @@ End to end: a sender encrypts a signed domain transaction to the domain's encryp
 
 ## Registering a domain
 
-A domain is identified by its chain ID. A domain is created by calling `registerDomain(domainChainId, validators, quorum, feeRecipient, encryptionPubKey, checkpointInterval, maxUnattestedPeriods)` on the hub. Starting a domain should include the following two steps:
+Call `registerDomain(salt, validators, quorum, feeRecipient, encryptionPubKey, checkpointInterval, maxUnattestedPeriods)` on the hub. It returns the domain's chain ID and emits `DomainRegistered`. The caller can predict the ID with `deriveChainId(creator, salt)` on the hub proxy.
+
+```text
+hash = uint256(keccak256(abi.encode("mps-ID", block.chainid, address(this), creator, salt)))
+id   = (1 << 51) | (hash & 0xffffffffffff)
+```
+
+Starting a domain requires two steps.
 
 1. **Generate the encryption keypair.** An X25519 key (`openssl genpkey -algorithm X25519`). The secret key goes to every execution client that will serve the domain, as an unencrypted PKCS#8 PEM file. The public key is registered on the hub: users encrypt domain transactions to it, and other domains seal their messages to it.
 2. **Configure the execution clients.** Each replica is started with the domain's chain ID, the key file and the hub's address. Every replica must hold the same secret key to decrypt the ciphertext.
