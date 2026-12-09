@@ -123,16 +123,23 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     // Registration
     // ---------------------------------------------------------------------
 
+    function deriveChainId(address creator, bytes32 salt) public view returns (uint64) {
+        // Every derived ID has bit 51 set, so none equals an L1 chain ID below it.
+        require(block.chainid < 1 << 51, UnsupportedL1ChainId(block.chainid));
+        uint256 hash = uint256(keccak256(abi.encode("mps-ID", block.chainid, address(this), creator, salt)));
+        return (uint64(1) << 51) | uint48(hash);
+    }
+
     function registerDomain(
-        uint64 domainChainId,
+        bytes32 salt,
         address[] calldata validators,
         uint256 quorum,
         address feeRecipient,
         bytes calldata encryptionPubKey,
         uint64 checkpointInterval,
         uint8 maxUnattestedPeriods_
-    ) external {
-        require(domainChainId != block.chainid, L1ChainIdNotAllowed());
+    ) external returns (uint64 domainChainId) {
+        domainChainId = deriveChainId(msg.sender, salt);
         uint256 queue = InputQueue.base(domainChainId);
         require(InputQueue.loadConfig(queue) == 0, DomainAlreadyRegistered());
         require(quorum != 0, ZeroQuorum());

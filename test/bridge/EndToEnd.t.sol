@@ -18,7 +18,7 @@ import {IDomainHub} from "../../src/interfaces/IDomain.sol";
 /// sole validator (quorum 1) attests domain -> L1 batches on the checkpoint schedule.
 /// forge-config: default.isolate = false
 contract DepositEndToEndTest is DomainTestBase {
-    uint64 internal constant CHAIN_ID = 7777;
+    uint64 internal CHAIN_ID;
     uint256 internal constant VALIDATOR_KEY = 0xA11CE;
 
     DomainHub internal hub;
@@ -34,9 +34,9 @@ contract DepositEndToEndTest is DomainTestBase {
     function setUp() public {
         // Protocol: hub on the L1, spoke for the domain, domain registered.
         hub = _deployHub(address(this));
+        CHAIN_ID = _registerDomain(hub, "primary", VALIDATOR_KEY);
         spoke = new DomainSpoke(CHAIN_ID, block.chainid, address(hub));
         _deployEncryptionPrecompile();
-        _registerDomain(hub, CHAIN_ID, VALIDATOR_KEY);
 
         // Application: bridge pair wired to each other.
         l1Bridge = new L1Bridge(hub, CHAIN_ID);

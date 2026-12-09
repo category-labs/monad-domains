@@ -23,7 +23,7 @@ import {DomainTestBase} from "../helpers/DomainTestBase.sol";
 /// The handler deploys and owns the whole stack and holds the sole validator key, so it
 /// can attest each domain -> L1 batch on the checkpoint schedule as soon as it is sent.
 contract BridgeHandler is DomainTestBase {
-    uint64 internal constant CHAIN_ID = 7777;
+    uint64 internal immutable CHAIN_ID;
     uint256 internal constant VALIDATOR_KEY = 0xA11CE;
 
     L1Bridge internal immutable L1_BRIDGE;
@@ -65,7 +65,7 @@ contract BridgeHandler is DomainTestBase {
         // Protocol + application stack, all deployed by this handler, which holds the
         // single validator key (quorum 1) and is the fee recipient.
         HUB = _deployHub(address(this));
-        _registerDomain(HUB, CHAIN_ID, VALIDATOR_KEY);
+        CHAIN_ID = _registerDomain(HUB, "primary", VALIDATOR_KEY);
         SPOKE = new DomainSpoke(CHAIN_ID, block.chainid, address(HUB));
         _deployEncryptionPrecompile();
 

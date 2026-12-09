@@ -53,8 +53,8 @@ contract CrossDomainRouter {
 /// and attests the domain -> L1 batches on the checkpoint schedule.
 /// forge-config: default.isolate = false
 contract DomainToDomainTest is DomainTestBase {
-    uint64 internal constant CHAIN_A = 7777;
-    uint64 internal constant CHAIN_B = 8888;
+    uint64 internal CHAIN_A;
+    uint64 internal CHAIN_B;
     uint256 internal constant AMOUNT = 100 ether;
     uint256 internal constant VALIDATOR_KEY = 0xA11CE;
 
@@ -78,8 +78,8 @@ contract DomainToDomainTest is DomainTestBase {
     function setUp() public {
         // Protocol: one L1 hub, one spoke per domain, both registered with the same validator.
         hub = _deployHub(address(this));
-        _registerDomain(hub, CHAIN_A, VALIDATOR_KEY);
-        _registerDomain(hub, CHAIN_B, VALIDATOR_KEY);
+        CHAIN_A = _registerDomain(hub, "A", VALIDATOR_KEY);
+        CHAIN_B = _registerDomain(hub, "B", VALIDATOR_KEY);
         spokeA = new DomainSpoke(CHAIN_A, block.chainid, address(hub));
         spokeB = new DomainSpoke(CHAIN_B, block.chainid, address(hub));
         _deployEncryptionPrecompile();

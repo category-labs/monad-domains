@@ -28,8 +28,10 @@ export interface SetupConfig {
   existingHub?: Address;
   /** Account that may upgrade the hub deployed here. Defaults to the admin. Unused with `existingHub`. */
   hubOwner?: Address;
-  /** The domain chain id: 64 bits whose low 16 bits are the L1 chain id. */
-  domainChainId: bigint;
+  /** 32-byte salt used by the hub to derive this registration's chain ID. */
+  salt: Hex;
+  /** Optional expected ID if the domain client is already configured. */
+  domainChainId?: bigint;
   /** Validator addresses whose signatures attest domain state transitions. */
   validators: Address[];
   /** Number of distinct validator signatures required to advance the state. */
@@ -72,6 +74,7 @@ export interface SetupConfig {
 }
 
 export interface SetupResult {
+  domainChainId: bigint;
   hub: Address;
   l1Bridge: Address;
   /** Deterministic domain address the seeded transaction deploys to. */
@@ -105,7 +108,7 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
   const {
     l1RpcUrl,
     adminKey,
-    domainChainId,
+    salt,
     validators,
     quorum,
     allowedToken,
@@ -115,6 +118,7 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     encryptionPubKey,
   } = config;
 
+  if (!isHex(salt) || salt.length !== 66) throw new Error("setup: salt must be a 32-byte hex string");
   if (validators.length === 0) throw new Error("setup: validators must not be empty");
   if (quorum === 0n || quorum > BigInt(validators.length)) {
     throw new Error("setup: quorum must be in [1, validators.length]");
@@ -193,6 +197,18 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     );
   };
   const hub = config.existingHub ?? (await deployHub());
+  console.log("DomainHub:", hub);
+  const domainChainId = (await publicClient.readContract({
+    address: hub,
+    abi: hubArt.abi,
+    functionName: "deriveChainId",
+    args: [admin.address, salt],
+  })) as bigint;
+  if (config.domainChainId !== undefined && config.domainChainId !== domainChainId) {
+    throw new Error(
+      `setup: expected domain ${config.domainChainId}, but this hub, creator and salt derive ${domainChainId}`,
+    );
+  }
   if (config.existingHub) {
     // Fail before sending setup transactions if the address is not a hub or already serves
     // this chain id.
@@ -204,21 +220,12 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     })) as boolean;
     if (registered) throw new Error(`setup: domain ${domainChainId} is already registered on ${hub}`);
   }
-  console.log("DomainHub:", hub);
   const registration = {
     account: admin,
     address: hub,
     abi: hubArt.abi,
     functionName: "registerDomain",
-    args: [
-      domainChainId,
-      validators,
-      quorum,
-      feeRecipient,
-      encryptionPubKey ?? "0x",
-      checkpointInterval,
-      maxUnattestedPeriods,
-    ],
+    args: [salt, validators, quorum, feeRecipient, encryptionPubKey, checkpointInterval, maxUnattestedPeriods],
   } as const;
   // The estimate depends on the L1 block the call lands in, as for every call that records an input.
   await confirm(
@@ -327,6 +334,7 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
   }
 
   return {
+    domainChainId,
     hub,
     l1Bridge,
     domainBridge,

@@ -15,7 +15,9 @@ import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 /// contract is the fee recipient. Checkpoint attestation is covered by DomainCheckpoint.t.sol.
 /// forge-config: default.isolate = false
 contract DomainMessagingTest is DomainTestBase {
-    uint64 internal constant CHAIN_ID = 7777;
+    uint64 internal CHAIN_ID;
+    uint64 internal feeChainId;
+    uint64 internal otherChainId;
 
     // Validator private keys of the registered set.
     uint256 internal constant K1 = 0xA11CE;
@@ -35,7 +37,9 @@ contract DomainMessagingTest is DomainTestBase {
 
     function setUp() public {
         hub = _deployHub(address(this));
-        _registerDomain(hub, CHAIN_ID, _keys(K1, K2, K3), 2);
+        CHAIN_ID = _registerDomain(hub, "primary", _keys(K1, K2, K3), 2);
+        feeChainId = hub.deriveChainId(address(this), "fee");
+        otherChainId = hub.deriveChainId(address(this), "other");
         spoke = new DomainSpoke(CHAIN_ID, block.chainid, address(hub));
         precompile = _deployEncryptionPrecompile();
         vm.deal(alice, 100 ether);
@@ -45,54 +49,75 @@ contract DomainMessagingTest is DomainTestBase {
         return _addresses(_keys(K1, K2, K3));
     }
 
-    function _register(uint64 chainId, address recipient, bytes memory encryptionPubKey, uint64 interval) internal {
-        hub.registerDomain(chainId, _validators(), 2, recipient, encryptionPubKey, interval, MAX_UNATTESTED_PERIODS);
+    function _register(bytes32 salt, address recipient, bytes memory encryptionPubKey, uint64 interval) internal {
+        hub.registerDomain(salt, _validators(), 2, recipient, encryptionPubKey, interval, MAX_UNATTESTED_PERIODS);
     }
 
     // ---------------------------------------------------------------------
     // Registration
     // ---------------------------------------------------------------------
 
-    function test_register_rejectsL1ChainId() public {
-        vm.expectRevert(IDomainHub.L1ChainIdNotAllowed.selector);
-        _register(uint64(block.chainid), feeRecipient, ENCRYPTION_PUB_KEY, 1);
+    function test_register_rejectsOversizedL1ChainId() public {
+        vm.chainId(1 << 51);
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.UnsupportedL1ChainId.selector, uint256(1 << 51)));
+        _register("primary", feeRecipient, ENCRYPTION_PUB_KEY, 1);
+    }
+
+    function testFuzz_deriveChainId(address creator, bytes32 salt, uint256 l1Id) public {
+        l1Id = bound(l1Id, 0, (1 << 51) - 1);
+        vm.chainId(l1Id);
+        uint64 id = hub.deriveChainId(creator, salt);
+        uint256 hash = uint256(keccak256(abi.encode("mps-ID", l1Id, address(hub), creator, salt)));
+        assertEq(id >> 48, 8);
+        assertEq(uint48(id), uint48(hash));
+    }
+
+    function test_register_sameSaltFromAnotherCreator() public {
+        uint64 predicted = hub.deriveChainId(stranger, "primary");
+        vm.prank(stranger);
+        uint64 registered = hub.registerDomain(
+            "primary", _validators(), 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS
+        );
+        assertEq(registered, predicted);
+        assertTrue(hub.isDomainRegistered(registered));
+        assertTrue(registered != CHAIN_ID);
     }
 
     function test_register_rejectsDuplicate() public {
         vm.expectRevert(IDomainHub.DomainAlreadyRegistered.selector);
-        _register(CHAIN_ID, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _register("primary", feeRecipient, ENCRYPTION_PUB_KEY, 1);
     }
 
     function test_register_rejectsZeroQuorum() public {
         vm.expectRevert(IDomainHub.ZeroQuorum.selector);
-        hub.registerDomain(4444, _validators(), 0, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        hub.registerDomain("fee", _validators(), 0, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsQuorumAboveValidatorCount() public {
         vm.expectRevert(IDomainHub.QuorumExceedsValidators.selector);
-        hub.registerDomain(4444, _validators(), 4, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        hub.registerDomain("fee", _validators(), 4, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsQuorumNotMajority() public {
         // 1 of 3.
         vm.expectRevert(IDomainHub.QuorumNotMajority.selector);
-        hub.registerDomain(4444, _validators(), 1, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        hub.registerDomain("fee", _validators(), 1, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
         // Exactly half is not a majority: two halves could each attest.
         address[] memory four = new address[](4);
         for (uint256 i = 0; i < 4; i++) {
             four[i] = vm.addr(i + 1);
         }
         vm.expectRevert(IDomainHub.QuorumNotMajority.selector);
-        hub.registerDomain(4444, four, 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
-        hub.registerDomain(4444, four, 3, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
-        assertEq(hub.quorums(4444), 3);
+        hub.registerDomain("fee", four, 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        hub.registerDomain("fee", four, 3, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        assertEq(hub.quorums(feeChainId), 3);
     }
 
     function test_register_rejectsZeroValidator() public {
         address[] memory validators = new address[](1);
         validators[0] = address(0);
         vm.expectRevert(IDomainHub.ZeroValidator.selector);
-        hub.registerDomain(4444, validators, 1, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        hub.registerDomain("fee", validators, 1, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsDuplicateValidator() public {
@@ -100,66 +125,67 @@ contract DomainMessagingTest is DomainTestBase {
         validators[0] = vm.addr(K1);
         validators[1] = vm.addr(K1);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DuplicateValidator.selector, vm.addr(K1)));
-        hub.registerDomain(4444, validators, 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
+        hub.registerDomain("fee", validators, 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, MAX_UNATTESTED_PERIODS);
     }
 
     function test_register_rejectsZeroFeeRecipient() public {
         vm.expectRevert(IDomainHub.ZeroFeeRecipient.selector);
-        _register(4444, address(0), ENCRYPTION_PUB_KEY, 1);
+        _register("fee", address(0), ENCRYPTION_PUB_KEY, 1);
     }
 
     function test_register_rejectsZeroCheckpointInterval() public {
         vm.expectRevert(IDomainHub.ZeroCheckpointInterval.selector);
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 0);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 0);
     }
 
     function test_register_rejectsPeriodLimitOutOfRange() public {
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.InvalidMaxUnattestedPeriods.selector, uint8(50)));
-        hub.registerDomain(4444, _validators(), 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, 0);
+        hub.registerDomain("fee", _validators(), 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, 0);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.InvalidMaxUnattestedPeriods.selector, uint8(50)));
-        hub.registerDomain(4444, _validators(), 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, 51);
+        hub.registerDomain("fee", _validators(), 2, feeRecipient, ENCRYPTION_PUB_KEY, 1, 51);
     }
 
     function test_register_rejectsMalformedEncryptionPubKey() public {
         vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
-        _register(4444, feeRecipient, hex"c0ffee", 1);
+        _register("fee", feeRecipient, hex"c0ffee", 1);
 
         vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
-        _register(4444, feeRecipient, bytes.concat(ENCRYPTION_PUB_KEY, hex"00"), 1);
+        _register("fee", feeRecipient, bytes.concat(ENCRYPTION_PUB_KEY, hex"00"), 1);
 
         vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
-        _register(4444, feeRecipient, "", 1);
+        _register("fee", feeRecipient, "", 1);
 
         vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
-        _register(4444, feeRecipient, new bytes(32), 1);
+        _register("fee", feeRecipient, new bytes(32), 1);
     }
 
     function test_register_storesConfig() public {
+        uint64 strangerChainId = hub.deriveChainId(stranger, "fee");
         vm.expectEmit(true, true, false, true, address(hub));
-        emit IDomainHub.DomainRegistered(4444, feeRecipient, 25);
+        emit IDomainHub.DomainRegistered(strangerChainId, feeRecipient, 25);
         vm.expectEmit(true, false, false, true, address(hub));
-        emit IDomainHub.EncryptionPubKeyRegistered(4444, ENCRYPTION_PUB_KEY);
+        emit IDomainHub.EncryptionPubKeyRegistered(strangerChainId, ENCRYPTION_PUB_KEY);
         vm.prank(stranger); // registration is permissionless; the caller gets no role
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 25);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 25);
 
-        assertTrue(hub.isDomainRegistered(4444));
+        assertTrue(hub.isDomainRegistered(strangerChainId));
         assertFalse(hub.isDomainRegistered(5555));
-        assertEq(hub.feeRecipients(4444), feeRecipient);
-        assertEq(hub.checkpointIntervals(4444), 25);
-        assertEq(hub.maxUnattestedPeriods(4444), MAX_UNATTESTED_PERIODS);
-        assertEq(hub.quorums(4444), 2);
-        assertEq(hub.encryptionPubKeys(4444), ENCRYPTION_PUB_KEY);
-        assertEq(hub.getValidators(4444), _validators());
+        assertEq(hub.feeRecipients(strangerChainId), feeRecipient);
+        assertEq(hub.checkpointIntervals(strangerChainId), 25);
+        assertEq(hub.maxUnattestedPeriods(strangerChainId), MAX_UNATTESTED_PERIODS);
+        assertEq(hub.quorums(strangerChainId), 2);
+        assertEq(hub.encryptionPubKeys(strangerChainId), ENCRYPTION_PUB_KEY);
+        assertEq(hub.getValidators(strangerChainId), _validators());
     }
 
     function test_register_publishesEncryptionPubKey() public {
         vm.expectEmit(true, false, false, true, address(hub));
-        emit IDomainHub.EncryptionPubKeyRegistered(4444, ENCRYPTION_PUB_KEY);
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        emit IDomainHub.EncryptionPubKeyRegistered(feeChainId, ENCRYPTION_PUB_KEY);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
 
         // Senders read the key from the hub to encrypt domain transactions to it.
-        assertEq(hub.encryptionPubKeys(4444), ENCRYPTION_PUB_KEY);
-        assertEq(hub.encryptionPubKeys(4444).length, hub.ENCRYPTION_PUB_KEY_LENGTH());
+        assertEq(hub.encryptionPubKeys(feeChainId), ENCRYPTION_PUB_KEY);
+        assertEq(hub.encryptionPubKeys(feeChainId).length, hub.ENCRYPTION_PUB_KEY_LENGTH());
     }
 
     // ---------------------------------------------------------------------
@@ -195,7 +221,7 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendL1Message_noncesArePerDomain() public {
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
 
         // Each domain assigns its own gapless nonce sequence, checked via the emitted
         // preimages.
@@ -224,7 +250,7 @@ contract DomainMessagingTest is DomainTestBase {
 
         vm.expectEmit(address(hub));
         emit IDomainHub.L1MessageRecorded(
-            4444,
+            feeChainId,
             uint64(block.chainid),
             alice,
             bob,
@@ -234,7 +260,7 @@ contract DomainMessagingTest is DomainTestBase {
             MessageLib.hashMessage(
                 MessageLib.Message({
                     sourceChainId: uint64(block.chainid),
-                    destinationChainId: 4444,
+                    destinationChainId: feeChainId,
                     from: alice,
                     to: bob,
                     data: hex"01",
@@ -243,7 +269,7 @@ contract DomainMessagingTest is DomainTestBase {
             )
         );
         vm.prank(alice);
-        hub.sendL1Message{value: DELIVERY_FEE}(4444, bob, hex"01");
+        hub.sendL1Message{value: DELIVERY_FEE}(feeChainId, bob, hex"01");
 
         vm.expectEmit(address(hub));
         emit IDomainHub.L1MessageRecorded(
@@ -269,15 +295,15 @@ contract DomainMessagingTest is DomainTestBase {
         hub.sendL1Message{value: DELIVERY_FEE}(CHAIN_ID, bob, hex"01");
 
         assertEq(hub.l1MessageCounts(CHAIN_ID), 2);
-        assertEq(hub.l1MessageCounts(4444), 1);
+        assertEq(hub.l1MessageCounts(feeChainId), 1);
     }
 
     function test_sendL1Message_holdsFeeAndRecordsIt() public {
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
 
         vm.expectEmit(address(hub));
         emit IDomainHub.L1MessageRecorded(
-            4444,
+            feeChainId,
             uint64(block.chainid),
             alice,
             bob,
@@ -287,7 +313,7 @@ contract DomainMessagingTest is DomainTestBase {
             MessageLib.hashMessage(
                 MessageLib.Message({
                     sourceChainId: uint64(block.chainid),
-                    destinationChainId: 4444,
+                    destinationChainId: feeChainId,
                     from: alice,
                     to: bob,
                     data: hex"01",
@@ -296,16 +322,17 @@ contract DomainMessagingTest is DomainTestBase {
             )
         );
         vm.prank(alice);
-        hub.sendL1Message{value: 0.05 ether}(4444, bob, hex"01");
+        hub.sendL1Message{value: 0.05 ether}(feeChainId, bob, hex"01");
 
-        assertEq(hub.accruedFees(4444), 0.05 ether);
+        assertEq(hub.accruedFees(feeChainId), 0.05 ether);
         assertEq(address(hub).balance, 0.05 ether);
         assertEq(feeRecipient.balance, 0);
     }
 
     function test_sendEncryptionPubKey_recordsAHubMessageToTheSpoke() public {
-        _registerDomain(hub, 8888, K1);
-        bytes memory data = MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888)));
+        _registerDomain(hub, "other", K1);
+        bytes memory data =
+            MessageLib.encodeEncryptionPubKey(otherChainId, bytes32(hub.encryptionPubKeys(otherChainId)));
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: uint64(block.chainid),
             destinationChainId: CHAIN_ID,
@@ -328,33 +355,34 @@ contract DomainMessagingTest is DomainTestBase {
         );
         vm.deal(stranger, 1 ether);
         vm.prank(stranger); // anyone may push a key, paying its delivery
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, 8888);
+        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, otherChainId);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
         assertEq(hub.accruedFees(CHAIN_ID), DELIVERY_FEE);
     }
 
     function test_sendEncryptionPubKey_rejectsUnregisteredDomainMissingKeyAndLowFee() public {
-        _registerDomain(hub, 8888, K1);
+        _registerDomain(hub, "other", K1);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(9999, 8888);
+        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(9999, otherChainId);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.NoEncryptionPubKey.selector, uint64(9999)));
         hub.sendEncryptionPubKey{value: DELIVERY_FEE}(CHAIN_ID, 9999); // not registered
-        uint256 minimum =
-            hub.minDeliveryFee(MessageLib.encodeEncryptionPubKey(8888, bytes32(hub.encryptionPubKeys(8888))).length);
+        uint256 minimum = hub.minDeliveryFee(
+            MessageLib.encodeEncryptionPubKey(otherChainId, bytes32(hub.encryptionPubKeys(otherChainId))).length
+        );
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
-        hub.sendEncryptionPubKey{value: minimum - 1}(CHAIN_ID, 8888);
+        hub.sendEncryptionPubKey{value: minimum - 1}(CHAIN_ID, otherChainId);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 0);
-        hub.sendEncryptionPubKey{value: minimum}(CHAIN_ID, 8888);
+        hub.sendEncryptionPubKey{value: minimum}(CHAIN_ID, otherChainId);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
     }
 
     function test_sendL1Message_doesNotDependOnFeeRecipient() public {
-        _register(4444, address(new RejectingFeeRecipient()), ENCRYPTION_PUB_KEY, 1);
+        _register("fee", address(new RejectingFeeRecipient()), ENCRYPTION_PUB_KEY, 1);
 
         vm.prank(alice);
-        hub.sendL1Message{value: DELIVERY_FEE}(4444, bob, hex"01");
-        assertEq(hub.l1MessageCounts(4444), 1);
-        assertEq(hub.accruedFees(4444), DELIVERY_FEE);
+        hub.sendL1Message{value: DELIVERY_FEE}(feeChainId, bob, hex"01");
+        assertEq(hub.l1MessageCounts(feeChainId), 1);
+        assertEq(hub.accruedFees(feeChainId), DELIVERY_FEE);
     }
 
     function test_sendL1Message_rejectsFeeBelowMinimum() public {
@@ -550,7 +578,7 @@ contract DomainMessagingTest is DomainTestBase {
         spoke.retryL1Message(
             MessageLib.Message({
                 sourceChainId: uint64(block.chainid),
-                destinationChainId: 8888,
+                destinationChainId: otherChainId,
                 from: alice,
                 to: address(receiver),
                 data: hex"01",
@@ -697,9 +725,9 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_onDomainMessage_storesKeysOnlyFromHubDeliveries() public {
-        _registerDomain(hub, 8888, K1);
-        bytes32 key = bytes32(hub.encryptionPubKeys(8888));
-        bytes memory data = MessageLib.encodeEncryptionPubKey(8888, key);
+        _registerDomain(hub, "other", K1);
+        bytes32 key = bytes32(hub.encryptionPubKeys(otherChainId));
+        bytes memory data = MessageLib.encodeEncryptionPubKey(otherChainId, key);
 
         // Not a delivery: a direct call, even from the hub's address.
         vm.prank(address(hub));
@@ -716,7 +744,7 @@ contract DomainMessagingTest is DomainTestBase {
             nonce: 0
         });
         MessageLib.Message memory wrongChain = MessageLib.Message({
-            sourceChainId: 8888,
+            sourceChainId: otherChainId,
             destinationChainId: CHAIN_ID,
             from: address(hub),
             to: address(spoke),
@@ -727,7 +755,7 @@ contract DomainMessagingTest is DomainTestBase {
         spoke.relayL1Message(wrongSender);
         spoke.relayL1Message(wrongChain);
         vm.stopPrank();
-        assertEq(spoke.encryptionPubKeys(8888), bytes32(0));
+        assertEq(spoke.encryptionPubKeys(otherChainId), bytes32(0));
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(wrongSender)));
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(wrongChain)));
 
@@ -755,7 +783,7 @@ contract DomainMessagingTest is DomainTestBase {
 
         // The hub's own message stores the key.
         vm.expectEmit(address(spoke));
-        emit IDomainSpoke.EncryptionPubKeySet(8888, key);
+        emit IDomainSpoke.EncryptionPubKeySet(otherChainId, key);
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(
             MessageLib.Message({
@@ -767,7 +795,7 @@ contract DomainMessagingTest is DomainTestBase {
                 nonce: 2
             })
         );
-        assertEq(spoke.encryptionPubKeys(8888), key);
+        assertEq(spoke.encryptionPubKeys(otherChainId), key);
         assertEq(spoke.nextL1Nonce(), 3);
     }
 
@@ -777,30 +805,40 @@ contract DomainMessagingTest is DomainTestBase {
         uint64 destination = 0x510000004eaf;
         bytes32 slot = 0x7b4e93f8fe9bc472b1fac84156f4243b62a421ce301fbbe4cb12ff9ad4c799aa;
         assertEq(slot, keccak256(abi.encode(uint256(destination), uint256(7))));
-        _registerDomain(hub, destination, K1);
-        _deliverEncryptionPubKey(hub, spoke, destination);
-        assertEq(vm.load(address(spoke), slot), bytes32(hub.encryptionPubKeys(destination)));
+        bytes32 key = bytes32(ENCRYPTION_PUB_KEY);
+        vm.prank(spoke.SYSTEM_RELAYER());
+        spoke.relayL1Message(
+            MessageLib.Message({
+                sourceChainId: uint64(block.chainid),
+                destinationChainId: CHAIN_ID,
+                from: address(hub),
+                to: address(spoke),
+                data: MessageLib.encodeEncryptionPubKey(destination, key),
+                nonce: 0
+            })
+        );
+        assertEq(vm.load(address(spoke), slot), key);
     }
 
     function test_failedEncryptionPubKeyDeliveryIsRetryable() public {
-        _registerDomain(hub, 8888, K1);
-        bytes32 key = bytes32(hub.encryptionPubKeys(8888));
+        _registerDomain(hub, "other", K1);
+        bytes32 key = bytes32(hub.encryptionPubKeys(otherChainId));
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: uint64(block.chainid),
             destinationChainId: CHAIN_ID,
             from: address(hub),
             to: address(spoke),
-            data: MessageLib.encodeEncryptionPubKey(8888, key),
+            data: MessageLib.encodeEncryptionPubKey(otherChainId, key),
             nonce: 0
         });
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message{gas: 100_000}(message);
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
-        assertEq(spoke.encryptionPubKeys(8888), bytes32(0));
+        assertEq(spoke.encryptionPubKeys(otherChainId), bytes32(0));
 
         vm.prank(stranger);
         spoke.retryL1Message(message);
-        assertEq(spoke.encryptionPubKeys(8888), key);
+        assertEq(spoke.encryptionPubKeys(otherChainId), key);
     }
 
     function test_retryL1Message_wrapsEmptyRevertAndOutOfGasUnderErc7751() public {
@@ -922,21 +960,21 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_sendDomainMessage_sealsDomainBoundMessagesThroughThePrecompile() public {
-        _registerDomain(hub, 8888, K1);
-        _deliverEncryptionPubKey(hub, spoke, 8888);
+        _registerDomain(hub, "other", K1);
+        _deliverEncryptionPubKey(hub, spoke, otherChainId);
         // No sender, target or salt; the data is (alice, bob, 0xcafe) sealed by this spoke for
-        // 8888 under nonce 0 with 8888's key, as the mock seals it.
+        // otherChainId under nonce 0 with otherChainId's key, as the mock seals it.
         bytes memory ciphertext = abi.encode(
             address(spoke),
             CHAIN_ID,
-            uint64(8888),
+            otherChainId,
             uint256(0),
-            bytes32(hub.encryptionPubKeys(8888)),
+            bytes32(hub.encryptionPubKeys(otherChainId)),
             MessageLib.encodePlaintext(alice, bob, hex"cafe")
         );
         MessageLib.DomainMessage memory message = MessageLib.DomainMessage({
             sourceChainId: CHAIN_ID,
-            destinationChainId: 8888,
+            destinationChainId: otherChainId,
             from: address(0),
             to: address(0),
             sourceNonce: 0,
@@ -948,7 +986,7 @@ contract DomainMessagingTest is DomainTestBase {
         vm.expectEmit(address(spoke));
         emit IDomainSpoke.DomainMessageRecorded(expectedHash, abi.encode(message));
         vm.prank(alice);
-        bytes32 messageId = spoke.sendDomainMessage(8888, bob, hex"cafe");
+        bytes32 messageId = spoke.sendDomainMessage(otherChainId, bob, hex"cafe");
 
         assertEq(messageId, expectedHash);
         assertEq(spoke.domainMessageIds(0), expectedHash);
@@ -957,15 +995,15 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_sendDomainMessage_rejectsDestinationWithoutEncryptionPubKey() public {
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionPubKey.selector, uint64(8888)));
-        spoke.sendDomainMessage(8888, bob, hex"cafe");
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionPubKey.selector, otherChainId));
+        spoke.sendDomainMessage(otherChainId, bob, hex"cafe");
         assertEq(spoke.domainMessageCount(), 0);
         assertEq(precompile.seals(), 0);
     }
 
     function test_sendDomainMessage_rejectsAResultNoLongerThanThePlaintext() public {
-        _registerDomain(hub, 8888, K1);
-        _deliverEncryptionPubKey(hub, spoke, 8888);
+        _registerDomain(hub, "other", K1);
+        _deliverEncryptionPubKey(hub, spoke, otherChainId);
         bytes memory plaintext = MessageLib.encodePlaintext(alice, bob, hex"cafe");
         bytes[2] memory results = [bytes(""), plaintext];
         for (uint256 i = 0; i < results.length; i++) {
@@ -976,17 +1014,17 @@ contract DomainMessagingTest is DomainTestBase {
             );
             vm.prank(alice);
             vm.expectRevert(IDomainSpoke.InvalidCiphertext.selector);
-            spoke.sendDomainMessage(8888, bob, hex"cafe");
+            spoke.sendDomainMessage(otherChainId, bob, hex"cafe");
         }
         assertEq(spoke.domainMessageCount(), 0);
     }
 
     function test_sendDomainMessage_revertsWithoutThePrecompile() public {
-        _registerDomain(hub, 8888, K1);
-        _deliverEncryptionPubKey(hub, spoke, 8888);
+        _registerDomain(hub, "other", K1);
+        _deliverEncryptionPubKey(hub, spoke, otherChainId);
         vm.etch(DOMAIN_ENCRYPTION_PRECOMPILE, "");
         // Without it, a message to the L1 gets no salt and one to a domain no ciphertext.
-        uint64[2] memory destinations = [uint64(block.chainid), 8888];
+        uint64[2] memory destinations = [uint64(block.chainid), otherChainId];
         for (uint256 i = 0; i < destinations.length; i++) {
             vm.prank(alice);
             vm.expectRevert();
@@ -1000,20 +1038,20 @@ contract DomainMessagingTest is DomainTestBase {
     // ---------------------------------------------------------------------
 
     function test_sequenceToDomain_holdsFeeAndEmits() public {
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
 
         vm.expectEmit(address(hub));
-        emit IDomainHub.DomainTransactionSequenced(4444, hex"c0ffee", 0.1 ether);
+        emit IDomainHub.DomainTransactionSequenced(feeChainId, hex"c0ffee", 0.1 ether);
         vm.prank(alice);
-        hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
+        hub.sequenceToDomain{value: 0.1 ether}(feeChainId, hex"c0ffee");
 
-        assertEq(hub.accruedFees(4444), 0.1 ether);
+        assertEq(hub.accruedFees(feeChainId), 0.1 ether);
         assertEq(address(hub).balance, 0.1 ether);
         assertEq(feeRecipient.balance, 0);
     }
 
     function test_domainBlockGasLimit_boundsEveryDomainPerL1Block() public {
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
         uint256 price = hub.DOMAIN_GAS_PRICE();
         uint256 cap = hub.DOMAIN_BLOCK_GAS_LIMIT();
 
@@ -1038,7 +1076,7 @@ contract DomainMessagingTest is DomainTestBase {
 
         // Other domains and later blocks have their own budgets.
         vm.prank(alice);
-        hub.sendL1Message{value: 300_000 * price}(4444, bob, hex"01");
+        hub.sendL1Message{value: 300_000 * price}(feeChainId, bob, hex"01");
         vm.roll(block.number + 1);
         vm.prank(alice);
         hub.sequenceToDomain{value: cap * price}(CHAIN_ID, hex"c0ffee");
@@ -1071,13 +1109,13 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_sequenceToDomain_doesNotDependOnFeeRecipient() public {
         address rejecting = address(new RejectingFeeRecipient());
-        _register(4444, rejecting, ENCRYPTION_PUB_KEY, 1);
+        _register("fee", rejecting, ENCRYPTION_PUB_KEY, 1);
 
         vm.expectEmit(address(hub));
-        emit IDomainHub.DomainTransactionSequenced(4444, hex"01", 0.1 ether);
+        emit IDomainHub.DomainTransactionSequenced(feeChainId, hex"01", 0.1 ether);
         vm.prank(alice);
-        hub.sequenceToDomain{value: 0.1 ether}(4444, hex"01");
-        assertEq(hub.accruedFees(4444), 0.1 ether);
+        hub.sequenceToDomain{value: 0.1 ether}(feeChainId, hex"01");
+        assertEq(hub.accruedFees(feeChainId), 0.1 ether);
     }
 
     // ---------------------------------------------------------------------
@@ -1085,34 +1123,34 @@ contract DomainMessagingTest is DomainTestBase {
     // ---------------------------------------------------------------------
 
     function test_withdrawFees_paysRecipientAndClearsBalance() public {
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
-        _registerDomain(hub, 8888, K1);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _registerDomain(hub, "other", K1);
         vm.startPrank(alice);
-        hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
-        hub.sendL1Message{value: 0.05 ether}(4444, bob, hex"01");
-        hub.sendEncryptionPubKey{value: 0.02 ether}(4444, 8888);
+        hub.sequenceToDomain{value: 0.1 ether}(feeChainId, hex"c0ffee");
+        hub.sendL1Message{value: 0.05 ether}(feeChainId, bob, hex"01");
+        hub.sendEncryptionPubKey{value: 0.02 ether}(feeChainId, otherChainId);
         vm.stopPrank();
-        assertEq(hub.accruedFees(4444), 0.17 ether);
+        assertEq(hub.accruedFees(feeChainId), 0.17 ether);
 
         vm.expectEmit(address(hub));
-        emit IDomainHub.FeesWithdrawn(4444, feeRecipient, 0.17 ether);
+        emit IDomainHub.FeesWithdrawn(feeChainId, feeRecipient, 0.17 ether);
         vm.prank(stranger); // anyone may trigger the payment; it only ever goes to the recipient
-        hub.withdrawFees(4444);
+        hub.withdrawFees(feeChainId);
 
         assertEq(feeRecipient.balance, 0.17 ether);
         assertEq(stranger.balance, 0);
-        assertEq(hub.accruedFees(4444), 0);
+        assertEq(hub.accruedFees(feeChainId), 0);
         assertEq(address(hub).balance, 0);
     }
 
     function test_withdrawFees_keepsDomainsSeparate() public {
-        _register(4444, feeRecipient, ENCRYPTION_PUB_KEY, 1);
+        _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
         vm.startPrank(alice);
-        hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
+        hub.sequenceToDomain{value: 0.1 ether}(feeChainId, hex"c0ffee");
         hub.sequenceToDomain{value: 0.3 ether}(CHAIN_ID, hex"c0ffee");
         vm.stopPrank();
 
-        hub.withdrawFees(4444);
+        hub.withdrawFees(feeChainId);
         assertEq(feeRecipient.balance, 0.1 ether);
         assertEq(hub.accruedFees(CHAIN_ID), 0.3 ether);
         assertEq(address(hub).balance, 0.3 ether);
@@ -1125,25 +1163,25 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_withdrawFees_revertsAndKeepsFeesIfRecipientRejects() public {
         address rejector = address(new RejectingFeeRecipient());
-        _register(4444, rejector, ENCRYPTION_PUB_KEY, 1);
+        _register("fee", rejector, ENCRYPTION_PUB_KEY, 1);
         vm.prank(alice);
-        hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
+        hub.sequenceToDomain{value: 0.1 ether}(feeChainId, hex"c0ffee");
 
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.FeeTransferFailed.selector, rejector, 0.1 ether));
-        hub.withdrawFees(4444);
-        assertEq(hub.accruedFees(4444), 0.1 ether);
+        hub.withdrawFees(feeChainId);
+        assertEq(hub.accruedFees(feeChainId), 0.1 ether);
         assertEq(address(hub).balance, 0.1 ether);
     }
 
     function test_withdrawFees_reentrantRecipientIsPaidOnce() public {
-        ReentrantFeeRecipient reentrant = new ReentrantFeeRecipient(hub, 4444);
-        _register(4444, address(reentrant), ENCRYPTION_PUB_KEY, 1);
+        ReentrantFeeRecipient reentrant = new ReentrantFeeRecipient(hub, feeChainId);
+        _register("fee", address(reentrant), ENCRYPTION_PUB_KEY, 1);
         vm.startPrank(alice);
-        hub.sequenceToDomain{value: 0.1 ether}(4444, hex"c0ffee");
+        hub.sequenceToDomain{value: 0.1 ether}(feeChainId, hex"c0ffee");
         hub.sequenceToDomain{value: 0.3 ether}(CHAIN_ID, hex"c0ffee");
         vm.stopPrank();
 
-        hub.withdrawFees(4444);
+        hub.withdrawFees(feeChainId);
         assertEq(address(reentrant).balance, 0.1 ether);
         // The other domain's fees are still in the hub.
         assertEq(hub.accruedFees(CHAIN_ID), 0.3 ether);

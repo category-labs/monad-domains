@@ -14,7 +14,7 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 /// anchors a quorum records, the typed digest, and the state-update event layout the domain
 /// execution client decodes. CHAIN_ID has two validators with quorum 2.
 contract DomainCheckpointTest is DomainTestBase {
-    uint64 internal constant CHAIN_ID = 7777;
+    uint64 internal CHAIN_ID;
     uint256 internal constant K1 = 0xA11CE;
     uint256 internal constant K2 = 0xB0B;
     uint256 internal constant STRANGER_KEY = 0xBEEF;
@@ -31,7 +31,7 @@ contract DomainCheckpointTest is DomainTestBase {
 
     function setUp() public {
         hub = _deployHub(address(this));
-        _registerDomain(hub, CHAIN_ID, _keys(K1, K2), 2);
+        CHAIN_ID = _registerDomain(hub, "primary", _keys(K1, K2), 2);
         spoke = new DomainSpoke(CHAIN_ID, block.chainid, address(hub));
         _deployEncryptionPrecompile();
         // Scheduled heights 10, 20, ... 90 are in the past from here on.

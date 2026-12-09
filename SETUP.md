@@ -32,20 +32,22 @@ docker pull categoryxyz/monad-domain-execution:0.1.0    # monad-domain
 docker pull categoryxyz/monad-domain-rpc:0.1.0          # monad-rpc and its libraries
 ```
 
-## 2. Choose a chain id and create the encryption key
+## 2. Derive the chain ID and create the encryption key
 
-A domain's chain id is `(n << 16) | <L1 chain id>` for an `n` of your choice, and must not be
-registered on the hub yet:
+On a hub with salt-based registration, choose a 32-byte salt and use the L1 address that will
+register the domain. Query the hub proxy for the ID.
 
 ```sh
-cast call <hub> 'isDomainRegistered(uint64)(bool)' <domain chain id> --rpc-url <L1 RPC>
+DOMAIN_SALT=$(cast keccak "my-domain-1")
+cast call <hub> 'deriveChainId(address,bytes32)(uint64)' <creator> "$DOMAIN_SALT" --rpc-url <L1 RPC>
+cast call <hub> 'isDomainRegistered(uint64)(bool)' <derived ID> --rpc-url <L1 RPC>
 ```
 
 Every transaction sent to the domain is encrypted to its encryption key. Create it:
 
 ```sh
 cd offchain && npm install
-npm run encryption-key -- generate domain-<id>.pem     # prints ENCRYPTION_PUB_KEY=0x...
+npm run encryption-key -- generate domain.pem     # prints ENCRYPTION_PUB_KEY=0x...
 ```
 
 The PEM is the private key. It belongs with the domain client only; without it the domain's
@@ -57,7 +59,7 @@ transactions cannot be read again, so keep a backup.
 monad-domain \
     --chain <monad_testnet | monad_mainnet> \
     --l1-db <the node's triedb, e.g. /dev/triedb> \
-    --domain <domain chain id> <domain-<id>.pem> \
+    --domain <domain chain id> <domain.pem> \
     --hub <hub> \
     --domain-db <path of the domain's db file> \
     --log-level INFO
@@ -78,6 +80,8 @@ The RPC serves no request without an access token. The accounts named in `--oper
 served every method; any other account is served its own data. The validators and the
 relayer need an operator's key. Publish the RPC through a reverse proxy that passes the
 `X-Authorization-Token` header.
+
+For the systemd and container examples, place the PEM in the keys directory as `domain-<id>.pem`.
 
 As systemd user services, with one instance per domain (`systemctl --user enable --now
 monad-domain@<id> monad-domain-rpc@<id>`) and the settings of a domain in
@@ -196,8 +200,9 @@ npm run setup
 | `L1_RPC_URL` | The RPC of your own node: the tools read logs over ranges of 1000 blocks |
 | `ADMIN_KEY` | Pays for the registration; owns the domain's `L1Bridge` |
 | `EXISTING_HUB_ADDRESS` | The hub of the deployment. Without it the tool deploys a hub of its own |
-| `DOMAIN_CHAIN_ID` | From step 3 |
-| `ENCRYPTION_PUB_KEY` | From step 3 |
+| `DOMAIN_SALT` | The 32-byte salt from step 2 |
+| `DOMAIN_CHAIN_ID` | Optional expected ID when the client is already configured |
+| `ENCRYPTION_PUB_KEY` | From step 2 |
 | `VALIDATORS`, `QUORUM` | The validators' addresses, and how many of them have to sign a checkpoint: a majority |
 | `CHECKPOINT_INTERVAL` | L1 blocks between checkpoints, see below. It cannot be changed afterwards |
 | `MAX_UNATTESTED_PERIODS` | Checkpoint periods the oldest unattested input may be behind before the hub refuses new ones, at most 50 |
