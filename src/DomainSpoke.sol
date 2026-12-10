@@ -30,10 +30,9 @@ contract DomainSpoke is IDomainSpoke {
     address public immutable HUB;
 
     // Storage layout: the domain execution client and RPC read `policyOwners` (slot 2),
-    // `accessPolicies` (slot 3), `logReaders` (slot 6), `codeAccess` (slot 8), `codeReaders`
-    // (slot 9) and `codeBorrowers` (slot 10) directly from state, and the encryption precompile
-    // reads `encryptionPubKeys` (slot 7) directly from state, so these declarations must not be
-    // reordered.
+    // `accessPolicies` (slot 3), `logReaders` (slot 6), `codeAccess` (slot 8) and `codeReaders`
+    // (slot 9) directly from state, and the encryption precompile reads `encryptionPubKeys`
+    // (slot 7) directly from state, so these declarations must not be reordered.
 
     /// @notice Number of domain-origin messages recorded so far; the nonce the next one gets.
     uint256 public domainMessageCount;
@@ -56,12 +55,10 @@ contract DomainSpoke is IDomainSpoke {
     mapping(uint64 domainChainId => bytes32 encryptionPubKey) public encryptionPubKeys;
     /// @notice Explicit code-access mode of each contract; defaults to `CodeAccess.Default`.
     mapping(address target => CodeAccess access) public codeAccess;
-    /// @notice Accounts besides the target itself and its policy owner allowed to inspect a
-    /// contract's bytecode (`EXTCODE*`, `eth_getCode`) when its code is private.
+    /// @notice Accounts besides the target itself and its policy owner allowed to inspect
+    /// (`EXTCODE*`, `eth_getCode`) or borrow (`DELEGATECALL`, `CALLCODE`, EIP-7702) a contract's
+    /// bytecode when its code is private.
     mapping(address target => mapping(address reader => bool allowed)) public codeReaders;
-    /// @notice Foreign execution contexts (`msg.recipient != target`) allowed to borrow a
-    /// contract's bytecode (`DELEGATECALL`, `CALLCODE`, EIP-7702) when its code is private.
-    mapping(address target => mapping(address borrower => bool allowed)) public codeBorrowers;
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = policyOwners[target];
@@ -141,12 +138,6 @@ contract DomainSpoke is IDomainSpoke {
         emit CodeReaderSet(target, reader, allowed);
     }
 
-    function setCodeBorrower(address target, address borrower, bool allowed) external onlyPolicyOwner(target) {
-        require(borrower != address(0), ZeroAddress());
-        codeBorrowers[target][borrower] = allowed;
-        emit CodeBorrowerSet(target, borrower, allowed);
-    }
-
     function isCodePrivate(address target) external view returns (bool) {
         return _isCodePrivate(target);
     }
@@ -157,12 +148,6 @@ contract DomainSpoke is IDomainSpoke {
         address policyOwner = policyOwners[target];
         if (policyOwner != address(0) && reader == policyOwner) return true;
         return codeReaders[target][reader];
-    }
-
-    function canBorrowCode(address borrower, address target) external view returns (bool) {
-        if (borrower == target) return true;
-        if (!_isCodePrivate(target)) return true;
-        return codeBorrowers[target][borrower];
     }
 
     function _isCodePrivate(address target) internal view returns (bool) {

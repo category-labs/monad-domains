@@ -7,7 +7,7 @@ import {IDomainAccessControl} from "../src/interfaces/IDomainAccessControl.sol";
 import {ConstantPolicy} from "./mocks/AccessPolicies.sol";
 import {TestERC20} from "./mocks/TestERC20.sol";
 
-/// @notice Drives randomized policy, code-access, reader, and borrower transitions across multiple
+/// @notice Drives randomized policy, code-access, and code-reader transitions across multiple
 /// targets and actors so the invariant suite can verify both the Solidity predicates and the
 /// execution client / RPC direct-storage-slot formulas.
 contract CodeAccessHandler is Test {
@@ -73,16 +73,6 @@ contract CodeAccessHandler is Test {
         SPOKE.setCodeReader(target, reader, allowed);
     }
 
-    function setCodeBorrower(uint256 targetSeed, uint256 actorSeed, bool allowed) external {
-        address target = _pickTarget(targetSeed);
-        address owner = SPOKE.policyOwners(target);
-        if (owner == address(0)) return;
-
-        address borrower = _pickActor(actorSeed);
-        vm.prank(owner);
-        SPOKE.setCodeBorrower(target, borrower, allowed);
-    }
-
     function deployExtraTarget(uint256 ownerSeed) external {
         if (_targets.length >= 8) return;
         address owner = _pickActor(ownerSeed);
@@ -123,18 +113,17 @@ contract DomainCodeAccessInvariantTest is Test {
         handler = new CodeAccessHandler();
         spoke = handler.SPOKE();
 
-        bytes4[] memory selectors = new bytes4[](5);
+        bytes4[] memory selectors = new bytes4[](4);
         selectors[0] = CodeAccessHandler.setAccessPolicy.selector;
         selectors[1] = CodeAccessHandler.setCodeAccess.selector;
         selectors[2] = CodeAccessHandler.setCodeReader.selector;
-        selectors[3] = CodeAccessHandler.setCodeBorrower.selector;
-        selectors[4] = CodeAccessHandler.deployExtraTarget.selector;
+        selectors[3] = CodeAccessHandler.deployExtraTarget.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
         targetContract(address(handler));
     }
 
     /// @notice Direct storage-slot reads used by the execution client and domain RPC always agree
-    /// with `isCodePrivate`, `canReadCode`, and `canBorrowCode`.
+    /// with `isCodePrivate` and `canReadCode`.
     function invariant_directSlotEvaluationMatchesSolidityViews() public view {
         uint256 nTargets = handler.targetCount();
         uint256 nActors = handler.actorCount();
@@ -144,23 +133,18 @@ contract DomainCodeAccessInvariantTest is Test {
             bool expectedPrivate = _slotIsCodePrivate(target);
             assertEq(spoke.isCodePrivate(target), expectedPrivate, "isCodePrivate mismatch");
 
-            // Private code always has a registered policy owner.
+            // Private code always has a registered policy owner and denies address(0).
             if (expectedPrivate) {
                 assertTrue(spoke.policyOwners(target) != address(0), "private code without owner");
-                assertFalse(spoke.canReadCode(address(0), target), "zero address read private code");
-                assertFalse(spoke.canBorrowCode(address(0), target), "zero address borrowed private code");
+                assertFalse(spoke.canReadCode(address(0), target), "zero address admitted to private code");
             }
 
-            // Self-inspection and self-borrowing always succeed.
+            // Self-inspection / self-execution always succeeds.
             assertTrue(spoke.canReadCode(target, target), "self read denied");
-            assertTrue(spoke.canBorrowCode(target, target), "self borrow denied");
 
             for (uint256 j = 0; j < nActors; j++) {
                 address actor = handler.actorAt(j);
                 assertEq(spoke.canReadCode(actor, target), _slotCanReadCode(actor, target), "canReadCode slot mismatch");
-                assertEq(
-                    spoke.canBorrowCode(actor, target), _slotCanBorrowCode(actor, target), "canBorrowCode slot mismatch"
-                );
             }
         }
     }
@@ -179,12 +163,5 @@ contract DomainCodeAccessInvariantTest is Test {
         if (ownerWord != bytes32(0) && ownerWord == bytes32(uint256(uint160(reader)))) return true;
         bytes32 readerSlot = keccak256(abi.encode(reader, keccak256(abi.encode(target, uint256(9)))));
         return vm.load(address(spoke), readerSlot) != bytes32(0);
-    }
-
-    function _slotCanBorrowCode(address borrower, address target) internal view returns (bool) {
-        if (borrower == target) return true;
-        if (!_slotIsCodePrivate(target)) return true;
-        bytes32 borrowerSlot = keccak256(abi.encode(borrower, keccak256(abi.encode(target, uint256(10)))));
-        return vm.load(address(spoke), borrowerSlot) != bytes32(0);
     }
 }

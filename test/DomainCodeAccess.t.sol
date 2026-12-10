@@ -11,9 +11,9 @@ import {ConstantPolicy} from "./mocks/AccessPolicies.sol";
 import {TestERC20} from "./mocks/TestERC20.sol";
 import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 
-/// @dev Code inspection (`EXTCODE*`, `eth_getCode`) and code borrowing (`DELEGATECALL`,
-/// `CALLCODE`, EIP-7702) access control on `DomainSpoke`, including storage-slot pinning for the
-/// execution client and domain RPC.
+/// @dev Unified code-access control on `DomainSpoke` covering both code inspection (`EXTCODE*`,
+/// `eth_getCode`) and code borrowing (`DELEGATECALL`, `CALLCODE`, EIP-7702), including
+/// storage-slot pinning for the execution client and domain RPC.
 contract DomainCodeAccessTest is DomainTestBase {
     DomainSpoke internal spoke;
     address internal target;
@@ -55,17 +55,14 @@ contract DomainCodeAccessTest is DomainTestBase {
         assertEq(uint8(spoke.codeAccess(unregistered)), uint8(DEFAULT_ACCESS));
         assertFalse(spoke.isCodePrivate(unregistered));
         assertTrue(spoke.canReadCode(alice, unregistered));
-        assertTrue(spoke.canBorrowCode(alice, unregistered));
 
         assertEq(uint8(spoke.codeAccess(target)), uint8(DEFAULT_ACCESS));
         assertFalse(spoke.isCodePrivate(target));
         assertTrue(spoke.canReadCode(alice, target));
-        assertTrue(spoke.canBorrowCode(alice, target));
 
         // The spoke itself is always public.
         assertFalse(spoke.isCodePrivate(address(spoke)));
         assertTrue(spoke.canReadCode(alice, address(spoke)));
-        assertTrue(spoke.canBorrowCode(alice, address(spoke)));
     }
 
     function test_defaultModeTracksAccessPolicyAutomatically() public {
@@ -75,19 +72,14 @@ contract DomainCodeAccessTest is DomainTestBase {
         _setPolicy(target, allowAll);
         assertTrue(spoke.isCodePrivate(target));
         assertFalse(spoke.canReadCode(alice, target));
-        assertFalse(spoke.canBorrowCode(alice, target));
-        // Self-inspection, self-borrowing, and policy-owner inspection stay allowed.
+        // Self-access and policy-owner access stay allowed.
         assertTrue(spoke.canReadCode(target, target));
-        assertTrue(spoke.canBorrowCode(target, target));
         assertTrue(spoke.canReadCode(policyOwner, target));
-        // Policy owner is not implicitly a borrower.
-        assertFalse(spoke.canBorrowCode(policyOwner, target));
 
         // Clearing the call policy reopens bytecode under Default.
         _setPolicy(target, address(0));
         assertFalse(spoke.isCodePrivate(target));
         assertTrue(spoke.canReadCode(alice, target));
-        assertTrue(spoke.canBorrowCode(alice, target));
     }
 
     // ----- explicit Public / Private modes -----
@@ -103,7 +95,6 @@ contract DomainCodeAccessTest is DomainTestBase {
         assertEq(uint8(spoke.codeAccess(target)), uint8(PUBLIC_ACCESS));
         assertFalse(spoke.isCodePrivate(target));
         assertTrue(spoke.canReadCode(alice, target));
-        assertTrue(spoke.canBorrowCode(alice, target));
         // Call access remains governed by the policy.
         assertFalse(spoke.canCall(alice, target, hex""));
     }
@@ -118,20 +109,17 @@ contract DomainCodeAccessTest is DomainTestBase {
         // Direct calls remain open while bytecode inspection and borrowing are restricted.
         assertTrue(spoke.canCall(alice, target, hex""));
         assertFalse(spoke.canReadCode(alice, target));
-        assertFalse(spoke.canBorrowCode(alice, target));
         assertTrue(spoke.canReadCode(target, target));
         assertTrue(spoke.canReadCode(policyOwner, target));
-        assertTrue(spoke.canBorrowCode(target, target));
 
         // Setting and clearing a call policy leaves explicit Private intact.
         _setPolicy(target, denyAll);
         _setPolicy(target, address(0));
         assertTrue(spoke.isCodePrivate(target));
         assertFalse(spoke.canReadCode(alice, target));
-        assertFalse(spoke.canBorrowCode(alice, target));
     }
 
-    // ----- code readers -----
+    // ----- code readers (inspection & borrowing) -----
 
     function test_policyOwnerGrantsAndRevokesCodeReaders() public {
         _setPolicy(target, denyAll);
@@ -145,8 +133,6 @@ contract DomainCodeAccessTest is DomainTestBase {
         assertTrue(spoke.codeReaders(target, auditor));
         assertTrue(spoke.canReadCode(auditor, target));
         assertFalse(spoke.canReadCode(bob, target));
-        // Granting code read does not implicitly grant code borrowing.
-        assertFalse(spoke.canBorrowCode(auditor, target));
 
         vm.expectEmit(true, true, false, true, address(spoke));
         emit IDomainAccessControl.CodeReaderSet(target, auditor, false);
@@ -155,6 +141,27 @@ contract DomainCodeAccessTest is DomainTestBase {
 
         assertFalse(spoke.codeReaders(target, auditor));
         assertFalse(spoke.canReadCode(auditor, target));
+    }
+
+    function test_privateImplementationBehindProxyPattern() public {
+        // An implementation can deny all direct calls while authorizing a specific proxy to borrow
+        // its bytecode via DELEGATECALL (keyed on msg.recipient == proxy) without admitting
+        // unauthorized callers or phishing routers.
+        vm.prank(deployer);
+        address implementation = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
+        _setPolicy(implementation, denyAll);
+
+        vm.prank(policyOwner);
+        spoke.setCodeReader(implementation, proxy, true);
+
+        // Direct calls to the implementation remain denied.
+        assertFalse(spoke.canCall(alice, implementation, hex""));
+        assertFalse(spoke.canCall(proxy, implementation, hex""));
+        // The whitelisted proxy, policy owner, and implementation itself are admitted; strangers are not.
+        assertTrue(spoke.canReadCode(proxy, implementation));
+        assertTrue(spoke.canReadCode(policyOwner, implementation));
+        assertTrue(spoke.canReadCode(implementation, implementation));
+        assertFalse(spoke.canReadCode(alice, implementation));
     }
 
     function test_codeReaderRejectsZeroAddressAndDeniesZeroWhenPrivate() public {
@@ -188,87 +195,6 @@ contract DomainCodeAccessTest is DomainTestBase {
         assertFalse(spoke.canReadCode(bob, target));
     }
 
-    // ----- code borrowers -----
-
-    function test_policyOwnerGrantsAndRevokesCodeBorrowers() public {
-        _setPolicy(target, denyAll);
-        assertFalse(spoke.canBorrowCode(proxy, target));
-
-        vm.expectEmit(true, true, false, true, address(spoke));
-        emit IDomainAccessControl.CodeBorrowerSet(target, proxy, true);
-        vm.prank(policyOwner);
-        spoke.setCodeBorrower(target, proxy, true);
-
-        assertTrue(spoke.codeBorrowers(target, proxy));
-        assertTrue(spoke.canBorrowCode(proxy, target));
-        assertFalse(spoke.canBorrowCode(bob, target));
-        // Granting code borrowing does not implicitly grant code inspection.
-        assertFalse(spoke.canReadCode(proxy, target));
-
-        vm.expectEmit(true, true, false, true, address(spoke));
-        emit IDomainAccessControl.CodeBorrowerSet(target, proxy, false);
-        vm.prank(policyOwner);
-        spoke.setCodeBorrower(target, proxy, false);
-
-        assertFalse(spoke.codeBorrowers(target, proxy));
-        assertFalse(spoke.canBorrowCode(proxy, target));
-    }
-
-    function test_privateImplementationBehindProxyPattern() public {
-        // An implementation can deny all direct calls while allowing a specific proxy to borrow
-        // its bytecode via DELEGATECALL without exposing its code to attackers or even to the
-        // proxy's EXTCODE* inspection.
-        vm.prank(deployer);
-        address implementation = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
-        _setPolicy(implementation, denyAll);
-
-        vm.prank(policyOwner);
-        spoke.setCodeBorrower(implementation, proxy, true);
-
-        // Direct calls to the implementation are denied.
-        assertFalse(spoke.canCall(alice, implementation, hex""));
-        assertFalse(spoke.canCall(proxy, implementation, hex""));
-        // Only the whitelisted proxy may borrow the implementation's code.
-        assertTrue(spoke.canBorrowCode(proxy, implementation));
-        assertFalse(spoke.canBorrowCode(alice, implementation));
-        assertFalse(spoke.canBorrowCode(policyOwner, implementation));
-        // Code inspection remains hidden from everyone except implementation and policyOwner.
-        assertFalse(spoke.canReadCode(proxy, implementation));
-        assertFalse(spoke.canReadCode(alice, implementation));
-        assertTrue(spoke.canReadCode(policyOwner, implementation));
-        assertTrue(spoke.canReadCode(implementation, implementation));
-    }
-
-    function test_codeBorrowerRejectsZeroAddressAndDeniesZeroWhenPrivate() public {
-        _setPolicy(target, denyAll);
-        vm.startPrank(policyOwner);
-        vm.expectRevert(IDomainAccessControl.ZeroAddress.selector);
-        spoke.setCodeBorrower(target, address(0), true);
-        vm.expectRevert(IDomainAccessControl.ZeroAddress.selector);
-        spoke.setCodeBorrower(target, address(0), false);
-        vm.stopPrank();
-        assertFalse(spoke.canBorrowCode(address(0), target));
-    }
-
-    function test_codeBorrowerGrantIsScopedToTargetAndPersistsAcrossModeChanges() public {
-        vm.prank(deployer);
-        address other = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
-        _setPolicy(target, denyAll);
-        _setPolicy(other, denyAll);
-
-        vm.prank(policyOwner);
-        spoke.setCodeBorrower(target, proxy, true);
-
-        assertTrue(spoke.canBorrowCode(proxy, target));
-        assertFalse(spoke.canBorrowCode(proxy, other));
-
-        _setCodeAccess(target, PUBLIC_ACCESS);
-        assertTrue(spoke.canBorrowCode(bob, target));
-        _setCodeAccess(target, PRIVATE_ACCESS);
-        assertTrue(spoke.canBorrowCode(proxy, target));
-        assertFalse(spoke.canBorrowCode(bob, target));
-    }
-
     // ----- authorization -----
 
     function testFuzz_onlyThePolicyOwnerConfiguresCodeAccess(address stranger, bool allowed, uint8 rawAccess) public {
@@ -277,23 +203,18 @@ contract DomainCodeAccessTest is DomainTestBase {
         IDomainAccessControl.CodeAccess access = IDomainAccessControl.CodeAccess(rawAccess % 3);
 
         _setPolicy(target, denyAll);
-        vm.startPrank(policyOwner);
+        vm.prank(policyOwner);
         spoke.setCodeReader(target, auditor, true);
-        spoke.setCodeBorrower(target, proxy, true);
-        vm.stopPrank();
 
         vm.startPrank(stranger);
         vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, stranger));
         spoke.setCodeAccess(target, access);
         vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, stranger));
         spoke.setCodeReader(target, auditor, allowed);
-        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, stranger));
-        spoke.setCodeBorrower(target, proxy, allowed);
         vm.stopPrank();
 
         assertEq(uint8(spoke.codeAccess(target)), uint8(DEFAULT_ACCESS));
         assertTrue(spoke.codeReaders(target, auditor));
-        assertTrue(spoke.codeBorrowers(target, proxy));
     }
 
     function test_cannotConfigureCodeAccessForIndependentlyDeployedTarget() public {
@@ -303,12 +224,10 @@ contract DomainCodeAccessTest is DomainTestBase {
         spoke.setCodeAccess(independent, PRIVATE_ACCESS);
         vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, policyOwner));
         spoke.setCodeReader(independent, auditor, true);
-        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, policyOwner));
-        spoke.setCodeBorrower(independent, proxy, true);
         vm.stopPrank();
     }
 
-    // ----- bridge integration -----
+    // ----- bridge & self-registration integration -----
 
     /// forge-config: default.isolate = false
     function test_bridgedTokenHasPrivateCodeAutomaticallyUponDeployment() public {
@@ -331,14 +250,13 @@ contract DomainCodeAccessTest is DomainTestBase {
         address bridgedToken = address(bridge.bridgedTokens(l1Token));
         assertTrue(bridgedToken != address(0));
         // BridgedERC20 self-registers an initial policy, so its bytecode (including BRIDGE,
-        // L1_TOKEN, and _TOKEN_DECIMALS immutables) is private for both inspection and borrowing.
+        // L1_TOKEN, and _TOKEN_DECIMALS immutables) is private for both inspection and borrowing
+        // even on DomainAccessRules selectors that default to Open.
         assertTrue(spoke.isCodePrivate(bridgedToken));
         assertFalse(spoke.canReadCode(alice, bridgedToken));
-        assertFalse(spoke.canBorrowCode(alice, bridgedToken));
-        assertFalse(spoke.canBorrowCode(address(bridge), bridgedToken));
+        assertFalse(spoke.canReadCode(address(bridge), bridgedToken));
         assertTrue(spoke.canReadCode(policyOwner, bridgedToken));
         assertTrue(spoke.canReadCode(bridgedToken, bridgedToken));
-        assertTrue(spoke.canBorrowCode(bridgedToken, bridgedToken));
     }
 
     function test_selfRegistrationProtectsCodeImmediatelyWhenInitialPolicyIsSet() public {
@@ -348,10 +266,8 @@ contract DomainCodeAccessTest is DomainTestBase {
 
         assertTrue(spoke.isCodePrivate(selfRegistered));
         assertFalse(spoke.canReadCode(alice, selfRegistered));
-        assertFalse(spoke.canBorrowCode(alice, selfRegistered));
         assertTrue(spoke.canReadCode(policyOwner, selfRegistered));
         assertTrue(spoke.canReadCode(selfRegistered, selfRegistered));
-        assertTrue(spoke.canBorrowCode(selfRegistered, selfRegistered));
 
         address openSelfRegistered = address(new TestERC20());
         vm.prank(openSelfRegistered);
@@ -359,7 +275,6 @@ contract DomainCodeAccessTest is DomainTestBase {
 
         assertFalse(spoke.isCodePrivate(openSelfRegistered));
         assertTrue(spoke.canReadCode(alice, openSelfRegistered));
-        assertTrue(spoke.canBorrowCode(alice, openSelfRegistered));
     }
 
     // ----- storage slot layout pinning -----
@@ -373,7 +288,6 @@ contract DomainCodeAccessTest is DomainTestBase {
         vm.startPrank(policyOwner);
         spoke.setLogReader(target, alice, true);
         spoke.setCodeReader(target, auditor, true);
-        spoke.setCodeBorrower(target, proxy, true);
         vm.stopPrank();
 
         bytes32 ownerSlot = keccak256(abi.encode(target, uint256(2)));
@@ -381,14 +295,12 @@ contract DomainCodeAccessTest is DomainTestBase {
         bytes32 logReaderSlot = keccak256(abi.encode(alice, keccak256(abi.encode(target, uint256(6)))));
         bytes32 codeAccessSlot = keccak256(abi.encode(target, uint256(8)));
         bytes32 codeReaderSlot = keccak256(abi.encode(auditor, keccak256(abi.encode(target, uint256(9)))));
-        bytes32 codeBorrowerSlot = keccak256(abi.encode(proxy, keccak256(abi.encode(target, uint256(10)))));
 
         assertEq(vm.load(address(spoke), ownerSlot), bytes32(uint256(uint160(policyOwner))));
         assertEq(vm.load(address(spoke), policySlot), bytes32(uint256(uint160(denyAll))));
         assertEq(vm.load(address(spoke), logReaderSlot), bytes32(uint256(1)));
         assertEq(vm.load(address(spoke), codeAccessSlot), bytes32(uint256(uint8(PRIVATE_ACCESS))));
         assertEq(vm.load(address(spoke), codeReaderSlot), bytes32(uint256(1)));
-        assertEq(vm.load(address(spoke), codeBorrowerSlot), bytes32(uint256(1)));
 
         // Switching to Public writes 1 to slot 8; Default writes 0.
         _setCodeAccess(target, PUBLIC_ACCESS);

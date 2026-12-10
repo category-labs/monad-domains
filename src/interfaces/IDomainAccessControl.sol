@@ -40,7 +40,6 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     event LogReaderSet(address indexed target, address indexed reader, bool allowed);
     event CodeAccessSet(address indexed target, CodeAccess access);
     event CodeReaderSet(address indexed target, address indexed reader, bool allowed);
-    event CodeBorrowerSet(address indexed target, address indexed borrower, bool allowed);
 
     /// @notice `caller` may not make this call.
     error Unauthorized(address caller);
@@ -95,24 +94,15 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     /// @notice Explicit code-access mode of `target`; defaults to `CodeAccess.Default`.
     function codeAccess(address target) external view returns (CodeAccess);
 
-    /// @notice Policy-owner-only. Grant or revoke `reader`'s permission to inspect `target`'s
-    /// bytecode (`EXTCODE*`, `eth_getCode`) when `target`'s code is private.
+    /// @notice Policy-owner-only. Grant or revoke `reader`'s permission to inspect (`EXTCODE*`,
+    /// `eth_getCode`) or borrow (`DELEGATECALL`, `CALLCODE`, EIP-7702 as `msg.recipient`)
+    /// `target`'s bytecode when `target`'s code is private.
     /// @dev Rejects the zero address.
     function setCodeReader(address target, address reader, bool allowed) external;
 
-    /// @notice Accounts besides `target` itself and its policy owner that may inspect `target`'s
-    /// bytecode when `target`'s code is private.
+    /// @notice Accounts besides `target` itself and its policy owner that may inspect or borrow
+    /// `target`'s bytecode when `target`'s code is private.
     function codeReaders(address target, address reader) external view returns (bool);
-
-    /// @notice Policy-owner-only. Grant or revoke `borrower`'s permission to execute `target`'s
-    /// bytecode in `borrower`'s own storage context (`DELEGATECALL`, `CALLCODE`, EIP-7702) when
-    /// `target`'s code is private.
-    /// @dev Rejects the zero address.
-    function setCodeBorrower(address target, address borrower, bool allowed) external;
-
-    /// @notice Foreign execution contexts (`msg.recipient != target`) allowed to borrow `target`'s
-    /// bytecode when `target`'s code is private.
-    function codeBorrowers(address target, address borrower) external view returns (bool);
 
     /// @notice Whether `target`'s bytecode is currently private (restricted for inspection and
     /// borrowing).
@@ -120,16 +110,12 @@ interface IDomainAccessControl is IDomainAccessPolicy {
     /// `codeAccess[target] == CodeAccess.Default` and `accessPolicies[target] != address(0)`.
     function isCodePrivate(address target) external view returns (bool);
 
-    /// @notice Whether `reader` may inspect `target`'s bytecode (`EXTCODE*`, `eth_getCode`).
+    /// @notice Whether `reader` may inspect (`EXTCODE*`, `eth_getCode`) or borrow (`DELEGATECALL`,
+    /// `CALLCODE`, EIP-7702 with `msg.recipient == reader` and `msg.code_address == target`)
+    /// `target`'s bytecode.
     /// @dev Reference predicate mirroring the execution client and domain RPC's direct storage checks:
-    /// allowed when `reader == target` (self-inspection), when `target`'s code is public, when
-    /// `reader == policyOwners[target]` (if nonzero), or when `codeReaders[target][reader]` is true.
+    /// allowed when `reader == target` (self-inspection or self-call), when `target`'s code is
+    /// public, when `reader == policyOwners[target]` (if nonzero), or when
+    /// `codeReaders[target][reader]` is true.
     function canReadCode(address reader, address target) external view returns (bool);
-
-    /// @notice Whether `borrower` (the frame's `msg.recipient`) may execute `target`'s bytecode
-    /// (`msg.code_address`) via `DELEGATECALL`, `CALLCODE`, or EIP-7702 delegation.
-    /// @dev Reference predicate mirroring the execution client's direct storage check: allowed when
-    /// `borrower == target`, when `target`'s code is public, or when `codeBorrowers[target][borrower]`
-    /// is true.
-    function canBorrowCode(address borrower, address target) external view returns (bool);
 }
