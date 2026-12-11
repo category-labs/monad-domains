@@ -75,19 +75,29 @@ contract DomainAccessRules is IDomainAccessPolicy {
 
     /// @inheritdoc IDomainAccessPolicy
     /// @dev Applies the rule stored for `context` and the calldata selector; no rule means allow.
+    /// For `SubjectMatch`, checks the listed calldata arguments before `approvedReaders` so a
+    /// matching subject avoids an extra storage read inside the client's gas stipend.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
         bytes4 selector = data.length < 4 ? bytes4(0) : bytes4(data[:4]);
         AccessRule memory rule = accessControl[context][selector];
         if (rule.mode == AccessMode.Open) return true;
-        if (approvedReaders[context][selector][caller]) return true;
-        if (rule.mode == AccessMode.ReadersOnly) return false;
+        if (rule.mode == AccessMode.SubjectMatch && _matchesSubject(caller, rule.subjectArguments, data)) {
+            return true;
+        }
+        return approvedReaders[context][selector][caller];
+    }
 
-        // The caller must be the address in one of the rule's listed argument words. Listed
-        // words are visited by increasing offset, so the first one the calldata does not reach
-        // in full ends the scan. Every reached listed word must be a canonical ABI address,
-        // rejected rather than truncated, even when another listed word already matched.
-        bool matched;
-        uint256 subjects = rule.subjectArguments;
+    /// @dev Returns true when `caller` matches at least one listed address argument in `data` and
+    /// every reached listed word is a canonical ABI address. Listed words are visited by
+    /// increasing offset, so the first one `data` does not reach in full ends the scan.
+    function _matchesSubject(address caller, uint16 subjectArguments, bytes calldata data)
+        internal
+        pure
+        returns (bool)
+    {
+        bool matched = false;
+        uint256 callerWord = uint256(uint160(caller));
+        uint256 subjects = subjectArguments;
         for (uint256 offset = 4; subjects != 0; (offset, subjects) = (offset + 32, subjects >> 1)) {
             if ((subjects & 1) == 0) continue;
             if (data.length < offset + 32) break;
@@ -96,8 +106,7 @@ contract DomainAccessRules is IDomainAccessPolicy {
                 word := calldataload(add(data.offset, offset))
             }
             if (word > type(uint160).max) return false;
-            // forge-lint: disable-next-line(unsafe-typecast)
-            if (address(uint160(word)) == caller) matched = true;
+            if (word == callerWord) matched = true;
         }
         return matched;
     }
