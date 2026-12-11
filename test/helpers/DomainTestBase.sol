@@ -328,4 +328,13 @@ abstract contract DomainTestBase is Test {
         spoke.relayL1Message(uint64(block.chainid), address(hub), address(spoke), data, nonce);
         assertEq(spoke.encryptionPubKeys(keyChainId), key, "encryption public key not delivered");
     }
+
+    /// @dev Simulate the execution client's synthetic self-call to `DomainSpoke.canCall`.
+    function _canCall(DomainSpoke targetSpoke, address caller, address context, bytes memory data)
+        internal
+        returns (bool)
+    {
+        vm.prank(address(targetSpoke));
+        return targetSpoke.canCall(caller, context, data);
+    }
 }

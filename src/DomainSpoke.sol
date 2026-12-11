@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity ^0.8.24;
 
+import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 import {IDomainSpoke} from "./interfaces/IDomain.sol";
 import {IDomainMessageReceiver} from "./interfaces/IDomainMessageReceiver.sol";
 import {IDomainAccessPolicy} from "./interfaces/IDomainAccessControl.sol";
@@ -19,6 +20,9 @@ contract DomainSpoke is IDomainSpoke {
     error DeploymentFailed();
     error PolicyHasNoCode();
     error InvalidSelfPolicy();
+    error PolicyRejectedTarget();
+    error ZeroReader();
+    error Unauthorized();
     error InvalidSource();
     error OutOfOrderNonce();
     error NotFailedMessage();
@@ -45,9 +49,10 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Hub address bound into every outbound message ID.
     address public immutable HUB;
 
-    // Storage layout: the domain RPC reads `policyOwners` (slot 2) and `logReaders` (slot 6)
-    // and the encryption precompile reads `encryptionPubKeys` (slot 7) directly from state, so
-    // these declarations must not be reordered.
+    // Storage layout: the domain execution client and RPC read `policyOwners` (slot 2),
+    // `accessPolicies` (slot 3), `logReaders` (slot 6), `codeAccess` (slot 8) and `codeReaders`
+    // (slot 9) directly from state, and the encryption precompile reads `encryptionPubKeys`
+    // (slot 7) directly from state, so these declarations must not be reordered.
 
     /// @notice Number of domain-origin messages recorded so far; the nonce the next one gets.
     uint256 public domainMessageCount;
@@ -68,6 +73,12 @@ contract DomainSpoke is IDomainSpoke {
     mapping(address target => mapping(address reader => bool allowed)) public logReaders;
     /// @notice Encryption public key of each other domain, as the hub last sent it.
     mapping(uint64 domainChainId => bytes32 encryptionPubKey) public encryptionPubKeys;
+    /// @notice Explicit code-access mode of each contract; defaults to `CodeAccess.Default`.
+    mapping(address target => CodeAccess access) public codeAccess;
+    /// @notice Accounts besides the target itself and its policy owner allowed to inspect
+    /// (`EXTCODE*`, `eth_getCode`) or borrow (`DELEGATECALL`, `CALLCODE`, EIP-7702) a contract's
+    /// bytecode when its code is private.
+    mapping(address target => mapping(address reader => bool allowed)) public codeReaders;
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = policyOwners[target];
@@ -125,8 +136,18 @@ contract DomainSpoke is IDomainSpoke {
     function _setAccessPolicy(address target, address policy) internal {
         if (policy != address(0) && policy.code.length == 0) revert PolicyHasNoCode();
         if (policy == address(this)) revert InvalidSelfPolicy();
+        if (policy != address(0) && policy != target) _requireAcceptance(policy, target);
         accessPolicies[target] = policy;
         emit AccessPolicySet(target, policy);
+    }
+
+    /// @dev Reverts unless `policy` answers `acceptPolicyTarget(target, msg.sender)` with its selector.
+    function _requireAcceptance(address policy, address target) internal view {
+        bytes memory query = abi.encodeCall(IDomainAccessPolicy.acceptPolicyTarget, (target, msg.sender));
+        (bool ok, bytes32 answer,) = LowLevelCall.staticcallReturn64Bytes(policy, query);
+        bool accepted = ok && LowLevelCall.returnDataSize() == 32
+            && answer == bytes32(IDomainAccessPolicy.acceptPolicyTarget.selector);
+        if (!accepted) revert PolicyRejectedTarget();
     }
 
     function setLogReader(address target, address reader, bool allowed) external onlyPolicyOwner(target) {
@@ -134,21 +155,50 @@ contract DomainSpoke is IDomainSpoke {
         emit LogReaderSet(target, reader, allowed);
     }
 
+    function setCodeAccess(address target, CodeAccess access) external onlyPolicyOwner(target) {
+        codeAccess[target] = access;
+        emit CodeAccessSet(target, access);
+    }
+
+    function setCodeReader(address target, address reader, bool allowed) external onlyPolicyOwner(target) {
+        if (reader == address(0)) revert ZeroReader();
+        codeReaders[target][reader] = allowed;
+        emit CodeReaderSet(target, reader, allowed);
+    }
+
+    function isCodePrivate(address target) external view returns (bool) {
+        return _isCodePrivate(target);
+    }
+
+    function canReadCode(address reader, address target) external view returns (bool) {
+        if (reader == target) return true;
+        if (!_isCodePrivate(target)) return true;
+        address policyOwner = policyOwners[target];
+        if (policyOwner != address(0) && reader == policyOwner) return true;
+        return codeReaders[target][reader];
+    }
+
+    function _isCodePrivate(address target) internal view returns (bool) {
+        CodeAccess access = codeAccess[target];
+        if (access == CodeAccess.Public) return false;
+        if (access == CodeAccess.Private) return true;
+        return accessPolicies[target] != address(0);
+    }
+
     /// @notice Ask the policy named for `context`; no policy means allow.
-    /// @dev Anything but a canonical ABI `true` denies, so a policy that reverts, runs out of
-    /// gas or returns something else fails closed. Only one word of the answer is copied back.
-    function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
+    /// @dev Restricted to synthetic execution-client checks (`msg.sender == address(this)`), so
+    /// external callers cannot spoof `caller` into policy contracts that trust `msg.sender == SPOKE`.
+    /// The policy receives the original calldata, including any trailing bytes.
+    /// Only a successful call returning exactly one ABI-encoded `true` allows access.
+    function canCall(address, address context, bytes calldata) external view returns (bool) {
+        if (msg.sender != address(this)) revert Unauthorized();
         address policy = accessPolicies[context];
         if (policy == address(0)) return true;
-        bytes memory query = abi.encodeCall(IDomainAccessPolicy.canCall, (caller, context, data));
-        bool ok;
-        uint256 verdict;
-        assembly ("memory-safe") {
-            ok := staticcall(gas(), policy, add(query, 32), mload(query), 0, 32)
-            ok := and(ok, eq(returndatasize(), 32))
-            verdict := mload(0)
-        }
-        return ok && verdict == 1;
+        // This function has the signature of IDomainAccessPolicy.canCall, so forwarding msg.data
+        // skips re-encoding the arguments. If either ABI changes, recheck the selector, argument
+        // layout, and return type here.
+        (bool ok, bytes32 verdict,) = LowLevelCall.staticcallReturn64Bytes(policy, msg.data);
+        return ok && LowLevelCall.returnDataSize() == 32 && uint256(verdict) == 1;
     }
 
     // ---------------------------------------------------------------------

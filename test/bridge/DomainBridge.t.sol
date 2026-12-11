@@ -59,8 +59,8 @@ contract DomainBridgeTest is DomainTestBase {
         assertEq(token.BRIDGE(), address(bridge));
         assertEq(spoke.policyOwners(address(token)), policyOwner);
         assertEq(spoke.accessPolicies(address(token)), initialPolicy);
-        assertTrue(spoke.canCall(bob, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
-        assertTrue(spoke.canCall(policyOwner, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
+        assertTrue(_canCall(spoke, bob, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
+        assertTrue(_canCall(spoke, policyOwner, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
     }
 
     function test_deposit_reusesDeployedToken() public {
@@ -195,13 +195,15 @@ contract DomainBridgeTest is DomainTestBase {
         rules.setAccessControl(address(token), IERC20.balanceOf.selector, DomainAccessRules.AccessMode.SubjectMatch, 1);
         rules.setAccessControl(address(token), IERC20.allowance.selector, DomainAccessRules.AccessMode.SubjectMatch, 3);
         spoke.setAccessPolicy(address(token), address(rules));
-        assertFalse(spoke.canCall(policyOwner, address(token), query));
+        vm.stopPrank();
+        assertFalse(_canCall(spoke, policyOwner, address(token), query));
+        vm.startPrank(policyOwner);
         rules.setReaderAllowed(address(token), IERC20.balanceOf.selector, reader, true);
         spoke.setLogReader(address(token), reader, true);
         vm.stopPrank();
-        assertTrue(spoke.canCall(reader, address(token), query));
+        assertTrue(_canCall(spoke, reader, address(token), query));
         assertTrue(spoke.logReaders(address(token), reader));
-        assertFalse(spoke.canCall(policyOwner, address(token), query));
+        assertFalse(_canCall(spoke, policyOwner, address(token), query));
     }
 
     function test_configuredPolicyAllowsTransfersAndBridgeCallsButRestrictsReads() public {
@@ -211,23 +213,25 @@ contract DomainBridgeTest is DomainTestBase {
         rules.setAccessControl(address(token), IERC20.balanceOf.selector, DomainAccessRules.AccessMode.SubjectMatch, 1);
         rules.setAccessControl(address(token), IERC20.allowance.selector, DomainAccessRules.AccessMode.SubjectMatch, 3);
         vm.stopPrank();
-        assertTrue(spoke.canCall(bob, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
-        assertFalse(spoke.canCall(policyOwner, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
+        assertTrue(_canCall(spoke, bob, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
+        assertFalse(_canCall(spoke, policyOwner, address(token), abi.encodeCall(IERC20.balanceOf, (bob))));
         address spender = makeAddr("spender");
         bytes memory allowanceQuery = abi.encodeCall(IERC20.allowance, (bob, spender));
-        assertTrue(spoke.canCall(bob, address(token), allowanceQuery));
-        assertTrue(spoke.canCall(spender, address(token), allowanceQuery));
-        assertFalse(spoke.canCall(policyOwner, address(token), allowanceQuery));
-        assertTrue(spoke.canCall(address(bridge), address(token), abi.encodeCall(token.mint, (bob, 1))));
-        assertTrue(spoke.canCall(address(bridge), address(token), abi.encodeCall(token.burn, (bob, 1))));
+        assertTrue(_canCall(spoke, bob, address(token), allowanceQuery));
+        assertTrue(_canCall(spoke, spender, address(token), allowanceQuery));
+        assertFalse(_canCall(spoke, policyOwner, address(token), allowanceQuery));
+        assertTrue(_canCall(spoke, address(bridge), address(token), abi.encodeCall(token.mint, (bob, 1))));
+        assertTrue(_canCall(spoke, address(bridge), address(token), abi.encodeCall(token.burn, (bob, 1))));
 
         bytes memory transfer = abi.encodeCall(IERC20.transfer, (spender, 10 ether));
-        assertTrue(spoke.canCall(bob, address(token), transfer));
+        assertTrue(_canCall(spoke, bob, address(token), transfer));
         vm.prank(bob);
         token.transfer(spender, 10 ether);
         vm.prank(bob);
         token.approve(spender, 5 ether);
-        assertTrue(spoke.canCall(spender, address(token), abi.encodeCall(IERC20.transferFrom, (bob, spender, 5 ether))));
+        assertTrue(
+            _canCall(spoke, spender, address(token), abi.encodeCall(IERC20.transferFrom, (bob, spender, 5 ether)))
+        );
         vm.prank(spender);
         token.transferFrom(bob, spender, 5 ether);
         assertEq(token.balanceOf(spender), 15 ether);

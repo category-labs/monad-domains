@@ -8,6 +8,7 @@ import {IDomainAccessControl, IDomainAccessPolicy} from "../interfaces/IDomainAc
 /// (target, selector) pass every rule.
 contract DomainAccessRules is IDomainAccessPolicy {
     error NotPolicyOwner();
+    error NotSpoke();
     error ZeroSpoke();
     error NoSubjectArguments();
 
@@ -40,12 +41,12 @@ contract DomainAccessRules is IDomainAccessPolicy {
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = SPOKE.policyOwners(target);
-        if (policyOwner == address(0) || msg.sender != policyOwner) revert NotPolicyOwner();
+        require(policyOwner != address(0) && msg.sender == policyOwner, NotPolicyOwner());
         _;
     }
 
     constructor(IDomainAccessControl spoke) {
-        if (address(spoke) == address(0)) revert ZeroSpoke();
+        require(address(spoke) != address(0), ZeroSpoke());
         SPOKE = spoke;
     }
 
@@ -53,9 +54,9 @@ contract DomainAccessRules is IDomainAccessPolicy {
         external
         onlyPolicyOwner(target)
     {
-        if (mode == AccessMode.SubjectMatch && subjectArguments == 0) revert NoSubjectArguments();
+        require(mode != AccessMode.SubjectMatch || subjectArguments != 0, NoSubjectArguments());
         uint16 subjects = mode == AccessMode.SubjectMatch ? subjectArguments : 0;
-        accessControl[target][selector] = AccessRule(mode, subjects);
+        accessControl[target][selector] = AccessRule({mode: mode, subjectArguments: subjects});
         emit AccessControlSet(target, selector, mode, subjects);
     }
 
@@ -68,8 +69,16 @@ contract DomainAccessRules is IDomainAccessPolicy {
     }
 
     /// @inheritdoc IDomainAccessPolicy
-    /// @dev Applies the rule stored for `context` and the calldata selector; no rule means allow.
+    /// @dev Accepts every target.
+    function acceptPolicyTarget(address, address) external pure returns (bytes4) {
+        return IDomainAccessPolicy.acceptPolicyTarget.selector;
+    }
+
+    /// @inheritdoc IDomainAccessPolicy
+    /// @dev Restricted to calls forwarded by `SPOKE`. Applies the rule stored for `context` and
+    /// the calldata selector; no rule means allow.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
+        require(msg.sender == address(SPOKE), NotSpoke());
         bytes4 selector = data.length < 4 ? bytes4(0) : bytes4(data[:4]);
         AccessRule memory rule = accessControl[context][selector];
         if (rule.mode == AccessMode.Open) return true;
