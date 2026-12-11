@@ -23,15 +23,31 @@ interface IDomainAccessPolicy {
     function acceptPolicyTarget(address target, address setter) external view returns (bytes4);
 }
 
-/// @notice Spoke side of access control: the policy owner of each deployed contract and the
-/// policy it named. The spoke's `canCall` is what the execution client queries before every
-/// call frame.
+/// @notice Spoke side of access control: the policy owner of each deployed contract, the
+/// policy it named, and its log- and code-access configuration. The spoke's `canCall` is what
+/// the execution client queries before every call frame; log- and code-access storage slots are
+/// read directly by the execution client and domain RPC.
 interface IDomainAccessControl {
+    /// @notice Governs whether a contract's bytecode may be inspected (`EXTCODE*`, `eth_getCode`)
+    /// or borrowed into a foreign execution context (`DELEGATECALL`, `CALLCODE`, EIP-7702).
+    enum CodeAccess {
+        /// @notice Follows the call policy: code is private while `accessPolicies[target] != address(0)`,
+        /// and public otherwise.
+        Default,
+        /// @notice Code is public: anyone may inspect and borrow `target`'s bytecode even while
+        /// `target` has an access policy.
+        Public,
+        /// @notice Code is private: inspection and borrowing are restricted even when
+        /// `accessPolicies[target] == address(0)`.
+        Private
+    }
     event ContractDeployed(address indexed target, address indexed deployer, address indexed policyOwner);
     event ContractRegistered(address indexed target, address indexed policyOwner);
     /// @notice A zero `policy` opens the contract to every caller.
     event AccessPolicySet(address indexed target, address indexed policy);
     event LogReaderSet(address indexed target, address indexed reader, bool allowed);
+    event CodeAccessSet(address indexed target, CodeAccess access);
+    event CodeReaderSet(address indexed target, address indexed reader, bool allowed);
 
     /// @notice `caller` may not make this call.
     error Unauthorized(address caller);
@@ -83,4 +99,36 @@ interface IDomainAccessControl {
 
     /// @notice Accounts besides the policy owner that may read every log of a contract.
     function logReaders(address target, address reader) external view returns (bool);
+
+    /// @notice Policy-owner-only. Set the code-access mode of `target`, governing bytecode
+    /// inspection (`EXTCODE*`, `eth_getCode`) and borrowing (`DELEGATECALL`, `CALLCODE`, EIP-7702).
+    function setCodeAccess(address target, CodeAccess access) external;
+
+    /// @notice Explicit code-access mode of `target`; defaults to `CodeAccess.Default`.
+    function codeAccess(address target) external view returns (CodeAccess);
+
+    /// @notice Policy-owner-only. Grant or revoke `reader`'s permission to inspect (`EXTCODE*`,
+    /// `eth_getCode`) or borrow (`DELEGATECALL`, `CALLCODE`, EIP-7702 as `msg.recipient`)
+    /// `target`'s bytecode when `target`'s code is private.
+    /// @dev Rejects the zero address.
+    function setCodeReader(address target, address reader, bool allowed) external;
+
+    /// @notice Accounts besides `target` itself and its policy owner that may inspect or borrow
+    /// `target`'s bytecode when `target`'s code is private.
+    function codeReaders(address target, address reader) external view returns (bool);
+
+    /// @notice Whether `target`'s bytecode is currently private (restricted for inspection and
+    /// borrowing).
+    /// @dev True when `codeAccess[target] == CodeAccess.Private`, or when
+    /// `codeAccess[target] == CodeAccess.Default` and `accessPolicies[target] != address(0)`.
+    function isCodePrivate(address target) external view returns (bool);
+
+    /// @notice Whether `reader` may inspect (`EXTCODE*`, `eth_getCode`) or borrow (`DELEGATECALL`,
+    /// `CALLCODE`, EIP-7702 with `msg.recipient == reader` and `msg.code_address == target`)
+    /// `target`'s bytecode.
+    /// @dev Reference predicate mirroring the execution client and domain RPC's direct storage checks:
+    /// allowed when `reader == target` (self-inspection or self-call), when `target`'s code is
+    /// public, when `reader == policyOwners[target]` (if nonzero), or when
+    /// `codeReaders[target][reader]` is true.
+    function canReadCode(address reader, address target) external view returns (bool);
 }
