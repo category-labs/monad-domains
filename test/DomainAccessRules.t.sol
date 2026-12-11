@@ -75,11 +75,12 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.prank(deployer);
         address unnamed = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
         _rule(unnamed, BALANCE_OF, READERS_ONLY, 0);
+        vm.prank(address(spoke));
         assertFalse(rules.canCall(alice, unnamed, _balance(alice)));
-        assertTrue(spoke.canCall(alice, unnamed, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, unnamed, _balance(alice)));
         vm.prank(policyOwner);
         spoke.setAccessPolicy(unnamed, address(rules));
-        assertFalse(spoke.canCall(alice, unnamed, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, unnamed, _balance(alice)));
     }
 
     function test_rulesBuiltForAnotherSpokeIgnoreThisSpokesOwners() public {
@@ -88,10 +89,10 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.prank(policyOwner);
         vm.expectRevert(DomainAccessRules.NotPolicyOwner.selector);
         foreign.setAccessControl(token, BALANCE_OF, READERS_ONLY, 0);
-        // Naming it anyway is the owner's choice: the foreign table has no row, so it admits.
+        // Naming a rule table bound to another spoke fails closed because `foreign.canCall` requires `otherSpoke`.
         vm.prank(policyOwner);
         spoke.setAccessPolicy(token, address(foreign));
-        assertTrue(spoke.canCall(bob, token, _balance(alice)));
+        assertFalse(_canCall(spoke, bob, token, _balance(alice)));
     }
 
     function test_rowsSurviveClearingAndRenamingThePolicy() public {
@@ -99,11 +100,11 @@ contract DomainAccessRulesTest is DomainTestBase {
         _reader(token, BALANCE_OF, reader, true);
         vm.prank(policyOwner);
         spoke.setAccessPolicy(token, address(0));
-        assertTrue(spoke.canCall(bob, token, _balance(alice)));
+        assertTrue(_canCall(spoke, bob, token, _balance(alice)));
         vm.prank(policyOwner);
         spoke.setAccessPolicy(token, address(rules));
-        assertFalse(spoke.canCall(bob, token, _balance(alice)));
-        assertTrue(spoke.canCall(reader, token, _balance(alice)));
+        assertFalse(_canCall(spoke, bob, token, _balance(alice)));
+        assertTrue(_canCall(spoke, reader, token, _balance(alice)));
     }
 
     function testFuzz_onlyPolicyOwnerCanConfigureRulesAndReaders(address stranger) public {
@@ -130,8 +131,8 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.expectRevert(DomainAccessRules.NotPolicyOwner.selector);
         vm.prank(bob);
         rules.setAccessControl(token, BALANCE_OF, SUBJECT_MATCH, 1);
-        assertFalse(spoke.canCall(alice, other, _balance(bob)));
-        assertTrue(spoke.canCall(alice, token, _balance(bob)));
+        assertFalse(_canCall(spoke, alice, other, _balance(bob)));
+        assertTrue(_canCall(spoke, alice, token, _balance(bob)));
     }
 
     function test_cannotConfigureIndependentlyDeployedTarget() public {
@@ -146,10 +147,20 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.stopPrank();
     }
 
-    function test_unconfiguredSelectorsAreAllowed() public view {
-        assertTrue(spoke.canCall(bob, token, _balance(alice)));
+    function test_unconfiguredSelectorsAreAllowed() public {
+        assertTrue(_canCall(spoke, bob, token, _balance(alice)));
+        vm.prank(address(spoke));
         assertTrue(rules.canCall(bob, token, _balance(alice)));
-        assertTrue(spoke.canCall(bob, token, hex""));
+        assertTrue(_canCall(spoke, bob, token, hex""));
+    }
+
+    function test_directRulesCanCallFromNonSpokeReverts() public {
+        address[3] memory callers = [alice, bob, policyOwner];
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(DomainAccessRules.NotSpoke.selector);
+            rules.canCall(alice, token, _balance(alice));
+        }
     }
 
     function test_subjectMatchAllowsSubjectAndApprovedReaders() public {
@@ -157,32 +168,33 @@ contract DomainAccessRulesTest is DomainTestBase {
         _reader(token, BALANCE_OF, reader, true);
         _assertRule(BALANCE_OF, SUBJECT_MATCH, 1);
         assertTrue(rules.approvedReaders(token, BALANCE_OF, reader));
-        assertTrue(spoke.canCall(alice, token, _balance(alice)));
-        assertTrue(spoke.canCall(bob, token, _balance(bob)));
-        assertTrue(spoke.canCall(reader, token, _balance(alice)));
-        assertTrue(spoke.canCall(reader, token, _balance(bob)));
-        assertTrue(spoke.canCall(reader, token, abi.encodePacked(BALANCE_OF)));
-        assertFalse(spoke.canCall(bob, token, _balance(alice)));
-        // Query sender cannot substitute for the explicit caller being evaluated.
+        assertTrue(_canCall(spoke, alice, token, _balance(alice)));
+        assertTrue(_canCall(spoke, bob, token, _balance(bob)));
+        assertTrue(_canCall(spoke, reader, token, _balance(alice)));
+        assertTrue(_canCall(spoke, reader, token, _balance(bob)));
+        assertTrue(_canCall(spoke, reader, token, abi.encodePacked(BALANCE_OF)));
+        assertFalse(_canCall(spoke, bob, token, _balance(alice)));
+        // External callers cannot invoke DomainSpoke.canCall directly even if they are approved readers.
         vm.prank(reader);
-        assertFalse(spoke.canCall(bob, token, _balance(alice)));
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, reader));
+        spoke.canCall(bob, token, _balance(alice));
         // Neither the policyOwner nor an unrelated account gets an implicit reader grant.
-        assertFalse(spoke.canCall(policyOwner, token, _balance(alice)));
-        assertFalse(spoke.canCall(outsider, token, _balance(alice)));
+        assertFalse(_canCall(spoke, policyOwner, token, _balance(alice)));
+        assertFalse(_canCall(spoke, outsider, token, _balance(alice)));
     }
 
     function test_readersOnlyAllowsOnlyApprovedReaders() public {
         bytes memory data = abi.encodeCall(IERC20.totalSupply, ());
         _rule(token, TOTAL_SUPPLY, READERS_ONLY, 7);
         _assertRule(TOTAL_SUPPLY, READERS_ONLY, 0);
-        assertFalse(spoke.canCall(alice, token, data));
-        assertFalse(spoke.canCall(alice, token, abi.encodePacked(TOTAL_SUPPLY, abi.encode(alice))));
-        assertFalse(spoke.canCall(policyOwner, token, data));
+        assertFalse(_canCall(spoke, alice, token, data));
+        assertFalse(_canCall(spoke, alice, token, abi.encodePacked(TOTAL_SUPPLY, abi.encode(alice))));
+        assertFalse(_canCall(spoke, policyOwner, token, data));
         _reader(token, TOTAL_SUPPLY, reader, true);
-        assertTrue(spoke.canCall(reader, token, data));
+        assertTrue(_canCall(spoke, reader, token, data));
         // The subject argument is ignored, so even the subject is denied.
         _rule(token, BALANCE_OF, READERS_ONLY, 0);
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
     }
 
     function test_rulesAndGrantsAreScopedToTargetAndSelector() public {
@@ -191,10 +203,10 @@ contract DomainAccessRulesTest is DomainTestBase {
         _rule(other, BALANCE_OF, SUBJECT_MATCH, 1);
         _rule(token, ALLOWANCE, SUBJECT_MATCH, 1);
         _reader(token, BALANCE_OF, reader, true);
-        assertTrue(spoke.canCall(reader, token, _balance(alice)));
-        assertFalse(spoke.canCall(reader, other, _balance(alice)));
-        assertFalse(spoke.canCall(reader, token, abi.encodeCall(IERC20.allowance, (alice, bob))));
-        assertTrue(spoke.canCall(reader, token, abi.encodeCall(IERC20.totalSupply, ())));
+        assertTrue(_canCall(spoke, reader, token, _balance(alice)));
+        assertFalse(_canCall(spoke, reader, other, _balance(alice)));
+        assertFalse(_canCall(spoke, reader, token, abi.encodeCall(IERC20.allowance, (alice, bob))));
+        assertTrue(_canCall(spoke, reader, token, abi.encodeCall(IERC20.totalSupply, ())));
     }
 
     function test_policyOwnerCanRevokeReaderWithoutBlockingSubject() public {
@@ -202,27 +214,27 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.expectEmit(true, true, true, true, address(rules));
         emit DomainAccessRules.ReaderAllowedSet(token, BALANCE_OF, reader, true);
         _reader(token, BALANCE_OF, reader, true);
-        assertTrue(spoke.canCall(reader, token, _balance(alice)));
+        assertTrue(_canCall(spoke, reader, token, _balance(alice)));
         vm.expectEmit(true, true, true, true, address(rules));
         emit DomainAccessRules.ReaderAllowedSet(token, BALANCE_OF, reader, false);
         _reader(token, BALANCE_OF, reader, false);
         assertFalse(rules.approvedReaders(token, BALANCE_OF, reader));
-        assertFalse(spoke.canCall(reader, token, _balance(alice)));
-        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, reader, token, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, token, _balance(alice)));
     }
 
     function test_policyOwnerCanChangeArgumentAndDisableRestriction() public {
         bytes memory data = abi.encodeCall(IERC20.allowance, (alice, bob));
         _rule(token, ALLOWANCE, SUBJECT_MATCH, 2);
         _assertRule(ALLOWANCE, SUBJECT_MATCH, 2);
-        assertTrue(spoke.canCall(bob, token, data));
-        assertFalse(spoke.canCall(alice, token, data));
+        assertTrue(_canCall(spoke, bob, token, data));
+        assertFalse(_canCall(spoke, alice, token, data));
         _rule(token, ALLOWANCE, SUBJECT_MATCH, 1);
-        assertTrue(spoke.canCall(alice, token, data));
-        assertFalse(spoke.canCall(bob, token, data));
+        assertTrue(_canCall(spoke, alice, token, data));
+        assertFalse(_canCall(spoke, bob, token, data));
         _rule(token, ALLOWANCE, OPEN, 42);
         _assertRule(ALLOWANCE, OPEN, 0);
-        assertTrue(spoke.canCall(reader, token, data));
+        assertTrue(_canCall(spoke, reader, token, data));
     }
 
     function test_subjectMatchAdmitsAnyListedArgument() public {
@@ -232,32 +244,32 @@ contract DomainAccessRulesTest is DomainTestBase {
         emit DomainAccessRules.AccessControlSet(token, ALLOWANCE, SUBJECT_MATCH, 3);
         _rule(token, ALLOWANCE, SUBJECT_MATCH, 3);
         _assertRule(ALLOWANCE, SUBJECT_MATCH, 3);
-        assertTrue(spoke.canCall(alice, token, data));
-        assertTrue(spoke.canCall(bob, token, data));
-        assertFalse(spoke.canCall(outsider, token, data));
-        assertFalse(spoke.canCall(policyOwner, token, data));
+        assertTrue(_canCall(spoke, alice, token, data));
+        assertTrue(_canCall(spoke, bob, token, data));
+        assertFalse(_canCall(spoke, outsider, token, data));
+        assertFalse(_canCall(spoke, policyOwner, token, data));
         _reader(token, ALLOWANCE, reader, true);
-        assertTrue(spoke.canCall(reader, token, data));
+        assertTrue(_canCall(spoke, reader, token, data));
 
         // A listed word the calldata does not reach cannot match; the others still can.
         bytes memory ownerOnly = abi.encodePacked(ALLOWANCE, abi.encode(alice));
-        assertTrue(spoke.canCall(alice, token, ownerOnly));
-        assertFalse(spoke.canCall(bob, token, ownerOnly));
+        assertTrue(_canCall(spoke, alice, token, ownerOnly));
+        assertFalse(_canCall(spoke, bob, token, ownerOnly));
 
         // A malformed listed word denies even when another listed word matches the caller,
         // whichever of the two comes first.
         bytes memory malformedSpender = abi.encodePacked(ALLOWANCE, abi.encode(alice), uint256(1) << 160 | uint160(bob));
-        assertFalse(spoke.canCall(alice, token, malformedSpender));
-        assertTrue(spoke.canCall(reader, token, malformedSpender));
+        assertFalse(_canCall(spoke, alice, token, malformedSpender));
+        assertTrue(_canCall(spoke, reader, token, malformedSpender));
         bytes memory malformedOwner = abi.encodePacked(ALLOWANCE, uint256(1) << 160 | uint160(alice), abi.encode(bob));
-        assertFalse(spoke.canCall(bob, token, malformedOwner));
+        assertFalse(_canCall(spoke, bob, token, malformedOwner));
     }
 
     function test_malformedWordOutsideTheMaskIsIgnored() public {
         _rule(token, ALLOWANCE, SUBJECT_MATCH, 1);
         bytes memory malformedSpender = abi.encodePacked(ALLOWANCE, abi.encode(alice), uint256(1) << 160 | uint160(bob));
-        assertTrue(spoke.canCall(alice, token, malformedSpender));
-        assertFalse(spoke.canCall(bob, token, malformedSpender));
+        assertTrue(_canCall(spoke, alice, token, malformedSpender));
+        assertFalse(_canCall(spoke, bob, token, malformedSpender));
     }
 
     function test_subjectMatchRequiresASubjectArgument() public {
@@ -277,7 +289,9 @@ contract DomainAccessRulesTest is DomainTestBase {
             data = abi.encodePacked(data, abi.encode(bob));
         }
         data = abi.encodePacked(data, abi.encode(alice));
+        vm.prank(address(spoke));
         assertTrue(spoke.canCall{gas: 50_000}(alice, token, data));
+        vm.prank(address(spoke));
         assertFalse(spoke.canCall{gas: 50_000}(outsider, token, data));
     }
 
@@ -285,38 +299,38 @@ contract DomainAccessRulesTest is DomainTestBase {
         _rule(token, BALANCE_OF, SUBJECT_MATCH, 1);
         _reader(token, BALANCE_OF, reader, true);
         _rule(token, BALANCE_OF, OPEN, 0);
-        assertTrue(spoke.canCall(bob, token, _balance(alice)));
+        assertTrue(_canCall(spoke, bob, token, _balance(alice)));
         _rule(token, BALANCE_OF, READERS_ONLY, 0);
-        assertTrue(spoke.canCall(reader, token, _balance(alice)));
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        assertTrue(_canCall(spoke, reader, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
     }
 
     function test_zeroSelectorRestrictionDeniesShortCalldata() public {
         _rule(token, bytes4(0), SUBJECT_MATCH, 1);
-        assertFalse(spoke.canCall(alice, token, hex""));
-        assertFalse(spoke.canCall(alice, token, hex"12"));
-        assertFalse(spoke.canCall(alice, token, hex"1234"));
-        assertFalse(spoke.canCall(alice, token, hex"123456"));
-        assertFalse(spoke.canCall(alice, token, hex"00000000"));
-        assertTrue(spoke.canCall(alice, token, abi.encodePacked(bytes4(0), abi.encode(alice))));
-        assertTrue(spoke.canCall(alice, token, hex"12345678"));
+        assertFalse(_canCall(spoke, alice, token, hex""));
+        assertFalse(_canCall(spoke, alice, token, hex"12"));
+        assertFalse(_canCall(spoke, alice, token, hex"1234"));
+        assertFalse(_canCall(spoke, alice, token, hex"123456"));
+        assertFalse(_canCall(spoke, alice, token, hex"00000000"));
+        assertTrue(_canCall(spoke, alice, token, abi.encodePacked(bytes4(0), abi.encode(alice))));
+        assertTrue(_canCall(spoke, alice, token, hex"12345678"));
     }
 
     function testFuzz_malformedSubjectDeniesWithoutReverting(address subject, uint96 highBits, uint8 length) public {
         _rule(token, BALANCE_OF, SUBJECT_MATCH, 1);
-        assertTrue(spoke.canCall(subject, token, _balance(subject)));
+        assertTrue(_canCall(spoke, subject, token, _balance(subject)));
         uint256 word = (uint256(highBits) << 160) | uint160(subject);
         bytes memory encoded = abi.encodePacked(BALANCE_OF, word);
-        assertEq(spoke.canCall(subject, token, encoded), highBits == 0);
+        assertEq(_canCall(spoke, subject, token, encoded), highBits == 0);
         bytes memory truncated = abi.encodePacked(BALANCE_OF, new bytes(uint256(length) % 32));
-        assertFalse(spoke.canCall(subject, token, truncated));
+        assertFalse(_canCall(spoke, subject, token, truncated));
     }
 
     function test_subjectBitsBeyondCalldataCannotMatch() public {
         _rule(token, BALANCE_OF, SUBJECT_MATCH, uint16(1) << 15);
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
         _rule(token, BALANCE_OF, SUBJECT_MATCH, type(uint16).max);
-        assertTrue(spoke.canCall(alice, token, _balance(alice)));
-        assertFalse(spoke.canCall(bob, token, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, bob, token, _balance(alice)));
     }
 }

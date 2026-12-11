@@ -8,6 +8,7 @@ import {IDomainAccessControl, IDomainAccessPolicy} from "../interfaces/IDomainAc
 /// (target, selector) pass every rule.
 contract DomainAccessRules is IDomainAccessPolicy {
     error NotPolicyOwner();
+    error NotSpoke();
     error ZeroSpoke();
     error NoSubjectArguments();
 
@@ -74,8 +75,10 @@ contract DomainAccessRules is IDomainAccessPolicy {
     }
 
     /// @inheritdoc IDomainAccessPolicy
-    /// @dev Applies the rule stored for `context` and the calldata selector; no rule means allow.
+    /// @dev Restricted to calls forwarded by `SPOKE`. Applies the rule stored for `context` and
+    /// the calldata selector; no rule means allow.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
+        require(msg.sender == address(SPOKE), NotSpoke());
         bytes4 selector = data.length < 4 ? bytes4(0) : bytes4(data[:4]);
         AccessRule memory rule = accessControl[context][selector];
         if (rule.mode == AccessMode.Open) return true;

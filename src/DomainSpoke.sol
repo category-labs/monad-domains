@@ -170,9 +170,12 @@ contract DomainSpoke is IDomainSpoke {
     }
 
     /// @notice Ask the policy named for `context`; no policy means allow.
-    /// @dev The policy receives the original calldata, including any trailing bytes.
+    /// @dev Restricted to synthetic execution-client checks (`msg.sender == address(this)`), so
+    /// external callers cannot spoof `caller` into policy contracts that trust `msg.sender == SPOKE`.
+    /// The policy receives the original calldata, including any trailing bytes.
     /// Only a successful call returning exactly one ABI-encoded `true` allows access.
     function canCall(address, address context, bytes calldata) external view returns (bool) {
+        require(msg.sender == address(this), Unauthorized(msg.sender));
         address policy = accessPolicies[context];
         if (policy == address(0)) return true;
         // This function has the signature of IDomainAccessPolicy.canCall, so forwarding msg.data

@@ -64,7 +64,8 @@ contract DomainAccessControlTest is DomainTestBase {
         return abi.encodeCall(IERC20.balanceOf, (subject));
     }
 
-    function _assertAnswer(bytes memory query, bool expected) internal view {
+    function _assertAnswer(bytes memory query, bool expected) internal {
+        vm.prank(address(spoke));
         (bool ok, bytes memory answer) = address(spoke).staticcall(query);
         assertTrue(ok);
         assertEq(answer, abi.encode(expected));
@@ -141,8 +142,8 @@ contract DomainAccessControlTest is DomainTestBase {
         vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, bob));
         vm.prank(bob);
         spoke.setAccessPolicy(token, denyAll);
-        assertFalse(spoke.canCall(alice, other, _balance(alice)));
-        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, other, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, token, _balance(alice)));
     }
 
     // ----- naming a policy -----
@@ -167,7 +168,7 @@ contract DomainAccessControlTest is DomainTestBase {
         vm.prank(policyOwner);
         vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, policyOwner));
         spoke.setAccessPolicy(independent, denyAll);
-        assertTrue(spoke.canCall(bob, independent, _balance(alice)));
+        assertTrue(_canCall(spoke, bob, independent, _balance(alice)));
     }
 
     function test_namingAPolicyStoresAndEmitsIt() public {
@@ -200,13 +201,13 @@ contract DomainAccessControlTest is DomainTestBase {
         vm.expectRevert(_rejected(address(policy)));
         spoke.setAccessPolicy(token, address(policy));
         assertEq(spoke.accessPolicies(token), address(0));
-        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, token, _balance(alice)));
 
         policy.approve(token, policyOwner, true);
         vm.expectCall(address(policy), abi.encodeCall(IDomainAccessPolicy.acceptPolicyTarget, (token, policyOwner)), 1);
         _policy(token, address(policy));
         assertEq(spoke.accessPolicies(token), address(policy));
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
     }
 
     function test_acceptanceIsAskedOnlyWhenNaming() public {
@@ -216,7 +217,7 @@ contract DomainAccessControlTest is DomainTestBase {
         // A policy that would now refuse keeps the target it has.
         policy.approve(token, policyOwner, false);
         assertEq(spoke.accessPolicies(token), address(policy));
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
         // Naming it again asks again.
         vm.prank(policyOwner);
         vm.expectRevert(_rejected(address(policy)));
@@ -247,7 +248,7 @@ contract DomainAccessControlTest is DomainTestBase {
         // It is not asked to accept itself.
         _policy(selfGoverned, selfGoverned);
         assertEq(spoke.accessPolicies(selfGoverned), selfGoverned);
-        assertFalse(spoke.canCall(alice, selfGoverned, hex""));
+        assertFalse(_canCall(spoke, alice, selfGoverned, hex""));
         // So no other contract can name it.
         vm.prank(policyOwner);
         vm.expectRevert(_rejected(selfGoverned));
@@ -280,39 +281,41 @@ contract DomainAccessControlTest is DomainTestBase {
 
     // ----- verdicts -----
 
-    function test_unconfiguredCallsAreAllowed() public view {
-        assertTrue(spoke.canCall(bob, token, _balance(alice)));
-        assertTrue(spoke.canCall(bob, alice, hex""));
-        assertTrue(spoke.canCall(bob, address(spoke), hex""));
+    function test_unconfiguredCallsAreAllowed() public {
+        assertTrue(_canCall(spoke, bob, token, _balance(alice)));
+        assertTrue(_canCall(spoke, bob, alice, hex""));
+        assertTrue(_canCall(spoke, bob, address(spoke), hex""));
     }
 
     function test_policyVerdictDecidesEveryCallIntoItsTarget() public {
         _policy(token, denyAll);
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
-        assertFalse(spoke.canCall(policyOwner, token, _balance(alice)));
-        assertFalse(spoke.canCall(alice, token, hex""));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, policyOwner, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, hex""));
         // Other contexts are untouched.
-        assertTrue(spoke.canCall(alice, alice, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, alice, _balance(alice)));
         _policy(token, allowAll);
-        assertTrue(spoke.canCall(outsider, token, _balance(alice)));
+        assertTrue(_canCall(spoke, outsider, token, _balance(alice)));
     }
 
     function test_policyReceivesCallerContextAndCalldata() public {
         bytes memory data = _balance(bob);
         address expecting = address(new CalldataPolicy(abi.encodeCall(spoke.canCall, (alice, token, data))));
         _policy(token, expecting);
+        vm.prank(address(spoke));
         assertTrue(IDomainAccessControl(spoke).canCall({caller: alice, context: token, data: data}));
-        assertFalse(spoke.canCall(bob, token, data));
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
-        assertFalse(spoke.canCall(alice, token, abi.encodePacked(data, uint8(0))));
-        // The query sender is not an input.
+        assertFalse(_canCall(spoke, bob, token, data));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, abi.encodePacked(data, uint8(0))));
+        // External callers cannot invoke DomainSpoke.canCall directly.
         vm.prank(bob);
-        assertTrue(spoke.canCall(alice, token, data));
+        vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, bob));
+        spoke.canCall(alice, token, data);
         // The same policy named for another target sees that target as the context.
         vm.prank(deployer);
         address other = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
         _policy(other, expecting);
-        assertFalse(spoke.canCall(alice, other, data));
+        assertFalse(_canCall(spoke, alice, other, data));
     }
 
     function test_policyReceivesTheSpokesCalldataByteForByte() public {
@@ -329,7 +332,7 @@ contract DomainAccessControlTest is DomainTestBase {
         _assertMalformedArgumentsRevert();
     }
 
-    function _assertMalformedArgumentsRevert() internal view {
+    function _assertMalformedArgumentsRevert() internal {
         bytes4 selector = spoke.canCall.selector;
         uint256 highBit = 1 << 160;
         // Empty data starts at offset 96 and has length zero.
@@ -341,6 +344,7 @@ contract DomainAccessControlTest is DomainTestBase {
             abi.encodeWithSelector(selector, alice, token, 96, 1)
         ];
         for (uint256 i = 0; i < malformed.length; i++) {
+            vm.prank(address(spoke));
             (bool ok,) = address(spoke).staticcall(malformed[i]);
             assertFalse(ok);
         }
@@ -352,21 +356,21 @@ contract DomainAccessControlTest is DomainTestBase {
         bytes memory data = abi.encodeCall(IERC20.allowance, (alice, bob));
         _policy(implementation, denyAll);
         // Delegated execution in the token's context is governed by the token's policy alone.
-        assertTrue(spoke.canCall(alice, token, data));
-        assertFalse(spoke.canCall(alice, implementation, data));
+        assertTrue(_canCall(spoke, alice, token, data));
+        assertFalse(_canCall(spoke, alice, implementation, data));
         _policy(token, allowAll);
-        assertTrue(spoke.canCall(alice, token, data));
-        assertFalse(spoke.canCall(alice, implementation, data));
+        assertTrue(_canCall(spoke, alice, token, data));
+        assertFalse(_canCall(spoke, alice, implementation, data));
     }
 
     function test_clearingThePolicyReopensTheTarget() public {
         _policy(token, denyAll);
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
         vm.expectEmit(true, true, false, true, address(spoke));
         emit IDomainAccessControl.AccessPolicySet(token, address(0));
         _policy(token, address(0));
         assertEq(spoke.accessPolicies(token), address(0));
-        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, token, _balance(alice)));
     }
 
     function test_brokenPoliciesDenyWithoutReverting() public {
@@ -374,6 +378,7 @@ contract DomainAccessControlTest is DomainTestBase {
             BrokenPolicy broken = new BrokenPolicy(BrokenPolicy.Fault(i));
             _policy(token, address(broken));
             // Bounded like the client's stipend, so the gas-burning variant ends.
+            vm.prank(address(spoke));
             assertFalse(spoke.canCall{gas: 50_000}(alice, token, _balance(alice)));
             assertEq(broken.writes(), 0);
         }
@@ -381,9 +386,24 @@ contract DomainAccessControlTest is DomainTestBase {
 
     function test_policyThatLostItsCodeDenies() public {
         _policy(token, allowAll);
-        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+        assertTrue(_canCall(spoke, alice, token, _balance(alice)));
         vm.etch(allowAll, hex"");
-        assertFalse(spoke.canCall(alice, token, _balance(alice)));
+        assertFalse(_canCall(spoke, alice, token, _balance(alice)));
+    }
+
+    function test_directCanCallFromNonSpokeReverts() public {
+        address[3] memory callers = [alice, bob, policyOwner];
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, callers[i]));
+            spoke.canCall(alice, token, _balance(alice));
+        }
+        _policy(token, allowAll);
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(abi.encodeWithSelector(IDomainAccessControl.Unauthorized.selector, callers[i]));
+            spoke.canCall(alice, token, _balance(alice));
+        }
     }
 
     // ----- log readers -----

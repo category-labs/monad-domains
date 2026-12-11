@@ -11,6 +11,8 @@ interface IDomainAccessPolicy {
     /// @dev Reached through a static call within the client's stipend (50,000 gas for the
     /// whole check). The client denies any call the policy makes, so decide from storage and
     /// the arguments alone. Anything but a canonical ABI `true` denies.
+    /// Policies operating on private state should require `msg.sender == SPOKE` so external
+    /// callers cannot probe `canCall` directly with an arbitrary `caller`.
     /// A policy is asked about every contract it accepted, so `context` is chosen by others too.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool);
 
@@ -91,6 +93,7 @@ interface IDomainAccessControl {
     function accessPolicies(address target) external view returns (address);
 
     /// @notice Verdict of the policy named for `context`; true without one.
+    /// @dev Callable only by the execution client's synthetic self-call (`msg.sender == address(this)`).
     function canCall(address caller, address context, bytes calldata data) external view returns (bool);
 
     /// @notice Policy-owner-only. Grant or revoke `reader`'s read access, enforced by the

@@ -96,7 +96,7 @@ contract DomainCodeAccessTest is DomainTestBase {
         assertFalse(spoke.isCodePrivate(target));
         assertTrue(spoke.canReadCode(alice, target));
         // Call access remains governed by the policy.
-        assertFalse(spoke.canCall(alice, target, hex""));
+        assertFalse(_canCall(spoke, alice, target, hex""));
     }
 
     function test_explicitPrivateModeProtectsUnpoliciedContractAndSurvivesPolicyClear() public {
@@ -107,7 +107,7 @@ contract DomainCodeAccessTest is DomainTestBase {
         assertEq(uint8(spoke.codeAccess(target)), uint8(PRIVATE_ACCESS));
         assertTrue(spoke.isCodePrivate(target));
         // Direct calls remain open while bytecode inspection and borrowing are restricted.
-        assertTrue(spoke.canCall(alice, target, hex""));
+        assertTrue(_canCall(spoke, alice, target, hex""));
         assertFalse(spoke.canReadCode(alice, target));
         assertTrue(spoke.canReadCode(target, target));
         assertTrue(spoke.canReadCode(policyOwner, target));
@@ -155,8 +155,8 @@ contract DomainCodeAccessTest is DomainTestBase {
         spoke.setCodeReader(implementation, proxy, true);
 
         // Direct calls to the implementation remain denied.
-        assertFalse(spoke.canCall(alice, implementation, hex""));
-        assertFalse(spoke.canCall(proxy, implementation, hex""));
+        assertFalse(_canCall(spoke, alice, implementation, hex""));
+        assertFalse(_canCall(spoke, proxy, implementation, hex""));
         // The whitelisted proxy, policy owner, and implementation itself are admitted; strangers are not.
         assertTrue(spoke.canReadCode(proxy, implementation));
         assertTrue(spoke.canReadCode(policyOwner, implementation));
