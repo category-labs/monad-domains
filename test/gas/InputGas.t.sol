@@ -22,9 +22,9 @@ contract PageProbe {
 /// and cold storage as it would on chain. Results are logged as
 /// `GAS,<scenario>,<payload bytes or periods>,<gas>`.
 contract InputGasTest is DomainTestBase {
-    uint64 internal constant CHAIN_ID = 7777;
+    uint64 internal CHAIN_ID;
     /// @dev The domain forwarded encrypted messages come from.
-    uint64 internal constant SOURCE_CHAIN_ID = 5555;
+    uint64 internal SOURCE_CHAIN_ID;
     uint256 internal constant KEY = 0xA11CE;
     uint256 internal constant KEY_2 = 0xB0B;
 
@@ -38,8 +38,9 @@ contract InputGasTest is DomainTestBase {
         // A zero prevrandao would make the block entry's second word a zero write.
         vm.prevrandao(keccak256("prevrandao"));
         hub = _deployHub(address(this));
+        CHAIN_ID = hub.deriveChainId(address(this), "primary");
         hub.registerDomain(
-            CHAIN_ID,
+            "primary",
             _addresses(_keys(KEY)),
             1,
             feeRecipient,
@@ -47,7 +48,7 @@ contract InputGasTest is DomainTestBase {
             CHECKPOINT_INTERVAL,
             MAX_UNATTESTED_PERIODS
         );
-        _registerDomain(hub, SOURCE_CHAIN_ID, KEY);
+        SOURCE_CHAIN_ID = _registerDomain(hub, "source", KEY);
         vm.deal(alice, 1_000_000 ether);
         vm.deal(feeRecipient, 1 ether);
     }
@@ -309,21 +310,22 @@ contract InputGasTest is DomainTestBase {
 
     /// @dev A signature that does not reach quorum yet.
     function test_gas_attestation_vote() public pagePriced {
+        uint64 votingChainId = hub.deriveChainId(address(this), "vote");
         hub.registerDomain(
-            8888,
+            "vote",
             _addresses(_keys(KEY, KEY_2)),
             2,
             feeRecipient,
-            _encryptionPubKey(8888),
+            _encryptionPubKey(votingChainId),
             CHECKPOINT_INTERVAL,
             MAX_UNATTESTED_PERIODS
         );
         // An earlier transition, so the measured vote rewrites slots rather than creating them.
-        _attest(hub, 8888, 1_000, bytes32(uint256(1)), bytes32(0), _keys(KEY, KEY_2));
+        _attest(hub, votingChainId, 1_000, bytes32(uint256(1)), bytes32(0), _keys(KEY, KEY_2));
         vm.roll(1_011);
-        bytes memory signature = _signTransition(hub, 8888, 1_010, bytes32(uint256(2)), bytes32(0), KEY);
-        hub.submitStateSignature(8888, 1_010, bytes32(uint256(2)), bytes32(0), signature);
+        bytes memory signature = _signTransition(hub, votingChainId, 1_010, bytes32(uint256(2)), bytes32(0), KEY);
+        hub.submitStateSignature(votingChainId, 1_010, bytes32(uint256(2)), bytes32(0), signature);
         _log("attestation/vote", 0, vm.lastCallGas().gasTotalUsed);
-        assertEq(hub.domainBlockNumbers(8888), 1_000);
+        assertEq(hub.domainBlockNumbers(votingChainId), 1_000);
     }
 }
