@@ -125,6 +125,12 @@ interface IDomainHub {
     error NotValidator(address signer);
     /// @notice `signer` has already signed this transition.
     error AlreadyVoted(address signer);
+    /// @notice The allowlist update must carry `expected`, the domain's next allowlist nonce.
+    error AllowlistNonceMismatch(uint256 expected);
+    /// @notice Fewer signatures than `quorum`, the domain's quorum, were given.
+    error QuorumNotReached(uint256 quorum);
+    /// @notice The signatures are not ordered by strictly ascending signer address.
+    error SignersNotAscending();
     /// @notice The message's source and destination chains are the same.
     error SameDomain();
     /// @notice A message to another domain has a nonzero `from`: its sender travels inside the
@@ -350,6 +356,32 @@ interface IDomainHub {
     /// @notice Number of deliveries recorded for `domainChainId`, L1 messages and forwarded
     /// encrypted domain messages alike; equals the nonce the next one will be assigned.
     function l1MessageCounts(uint64 domainChainId) external view returns (uint256);
+
+    // --- Allowlists ---
+
+    /// @notice The EIP-712 digest a domain validator signs to approve `update`, bound to this
+    /// hub, the L1 chain and the domain.
+    function allowlistUpdateDigest(uint64 domainChainId, MessageLib.AllowlistUpdate calldata update)
+        external
+        view
+        returns (bytes32);
+
+    /// @notice Sends `update` to the spoke of `domainChainId` as an L1 message from the hub
+    /// itself carrying `MessageLib.encodeAllowlistUpdate(update)`. `signatures` are those of at
+    /// least a quorum of the domain's validators over `allowlistUpdateDigest`, ordered by
+    /// ascending signer address. Permissionless; `msg.value` is the delivery fee, at least
+    /// `minDeliveryFee` of that payload. A fee that buys too little gas for the spoke to store
+    /// the update leaves the delivery failed on the domain, as for any message. MUST reject an
+    /// unregistered domain and an update whose nonce is not `allowlistNonces(domainChainId)`.
+    function updateAllowlist(
+        uint64 domainChainId,
+        MessageLib.AllowlistUpdate calldata update,
+        bytes[] calldata signatures
+    ) external payable;
+
+    /// @notice Number of allowlist updates sent to `domainChainId`; the nonce the next one must
+    /// carry. Bound into every digest, so an update's signatures cannot be replayed.
+    function allowlistNonces(uint64 domainChainId) external view returns (uint256);
 
     // --- Input queue ---
     //

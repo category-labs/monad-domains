@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity ^0.8.24;
 
+import {MessageLib} from "../libraries/MessageLib.sol";
+
 /// @notice Decides whether a call into a domain contract may run. A contract's policy owner
 /// names one on the spoke with `setAccessPolicy`; the spoke forwards `canCall` to it.
 interface IDomainAccessPolicy {
@@ -24,14 +26,18 @@ interface IDomainAccessPolicy {
 }
 
 /// @notice Spoke side of access control: the policy owner of each deployed contract and the
-/// policy it named. The spoke's `canCall` is what the execution client queries before every
-/// call frame.
+/// policy it named, and the domain's allowlists. The spoke's `canCall` is what the execution
+/// client queries before every call frame.
 interface IDomainAccessControl {
     event ContractDeployed(address indexed target, address indexed deployer, address indexed policyOwner);
     event ContractRegistered(address indexed target, address indexed policyOwner);
     /// @notice A zero `policy` opens the contract to every caller.
     event AccessPolicySet(address indexed target, address indexed policy);
     event LogReaderSet(address indexed target, address indexed reader, bool allowed);
+    /// @notice An allowlist update the hub sent was applied.
+    event AllowlistUpdated(
+        MessageLib.Allowlist indexed list, uint256 nonce, bool enforced, address[] accounts, bool allowed
+    );
 
     /// @notice `caller` may not make this call.
     error Unauthorized(address caller);
@@ -50,6 +56,9 @@ interface IDomainAccessControl {
     /// @notice The contract creation failed, with `reason` as the constructor's revert data.
     /// `reason` is empty when the creation failed without revert data or left no code.
     error DeploymentFailed(bytes reason);
+    /// @notice The allowlist update's nonce is below `nextNonce`: a later update was applied
+    /// before it.
+    error StaleAllowlistUpdate(uint256 nextNonce);
 
     /// @notice Deploy using CREATE and assign a nonzero owner of the new contract's access policy.
     /// @param initCode Creation bytecode including ABI-encoded constructor arguments.
@@ -83,4 +92,21 @@ interface IDomainAccessControl {
 
     /// @notice Accounts besides the policy owner that may read every log of a contract.
     function logReaders(address target, address reader) external view returns (bool);
+
+    // --- Allowlists ---
+    //
+    // Changed only by the hub's allowlist updates, which a quorum of the domain's validators
+    // signs, and enforced by the execution client, which reads them from state.
+
+    /// @notice Whether `account` is on `list`.
+    function allowlists(MessageLib.Allowlist list, address account) external view returns (bool);
+
+    /// @notice Whether `list` is enforced; a list that is not admits every account.
+    function allowlistEnforced(MessageLib.Allowlist list) external view returns (bool);
+
+    /// @notice Minimum nonce the next allowlist update may carry.
+    function nextAllowlistNonce() external view returns (uint256);
+
+    /// @notice Whether `list` admits `account`: it is not enforced, or the account is on it.
+    function isAllowed(MessageLib.Allowlist list, address account) external view returns (bool);
 }

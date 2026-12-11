@@ -15,6 +15,8 @@ contract MessageLibTest is Test {
     bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x0006269e652eae44fcce4ec4b8c40d704df704e015584ce0749d3fe1eac3c4ef;
     bytes32 internal constant ENCRYPTION_PUB_KEY_VECTOR =
         0xcf2f0b0b81bc8ae68309ecf2788871d9aa7960d10c7be08381788e5b37e5a24a;
+    bytes32 internal constant ALLOWLIST_UPDATE_VECTOR =
+        0x409af63d96f7ef8a38f8f8472ad8c0b0bfc64b95a1b8849c24b8db7c9b0a972e;
     bytes32 internal constant PLAINTEXT_VECTOR = 0x7a9c9eb956b730e4846f08c2553b355ef73f56830298acb60d4666b3b5f8b0ef;
 
     function test_hashMessage_matchesConformanceVector() public pure {
@@ -62,11 +64,42 @@ contract MessageLibTest is Test {
         assertEq(data, hex"1234");
     }
 
-    function test_encryptionPubKeyPayload_matchesConformanceVector() public pure {
+    function test_encryptionPubKeyPayload_matchesConformanceVector() public view {
         bytes memory data = MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"));
         assertEq(keccak256(data), ENCRYPTION_PUB_KEY_VECTOR);
         (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
         assertEq(domainChainId, 8888);
         assertEq(encryptionPubKey, keccak256("encryption public key"));
+        assertFalse(this.isAllowlistUpdate(data));
+    }
+
+    function test_allowlistUpdatePayload_matchesConformanceVector() public {
+        address[] memory accounts = new address[](2);
+        accounts[0] = address(0x1000);
+        accounts[1] = address(0x2000);
+        bytes memory data = MessageLib.encodeAllowlistUpdate(
+            MessageLib.AllowlistUpdate({
+                nonce: 3, list: MessageLib.Allowlist.Deployers, enforced: true, accounts: accounts, allowed: false
+            })
+        );
+        assertEq(keccak256(data), ALLOWLIST_UPDATE_VECTOR);
+        assertTrue(this.isAllowlistUpdate(data));
+        vm.expectRevert();
+        this.decodeEncryptionPubKey(data);
+
+        MessageLib.AllowlistUpdate memory update = MessageLib.decodeAllowlistUpdate(data);
+        assertEq(update.nonce, 3);
+        assertTrue(update.list == MessageLib.Allowlist.Deployers);
+        assertTrue(update.enforced);
+        assertEq(update.accounts, accounts);
+        assertFalse(update.allowed);
+    }
+
+    function isAllowlistUpdate(bytes calldata data) external pure returns (bool) {
+        return MessageLib.isAllowlistUpdate(data);
+    }
+
+    function decodeEncryptionPubKey(bytes calldata data) external pure returns (uint64, bytes32) {
+        return MessageLib.decodeEncryptionPubKey(data);
     }
 }

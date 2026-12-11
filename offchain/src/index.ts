@@ -36,19 +36,31 @@ export {
   decodePlaintext,
   decodeTransfer,
   decodeEncryptionPubKey,
+  decodeAllowlistUpdate,
   domainDeliveryEnvelope,
   encodeDomainMessage,
   encodePlaintext,
   encodeTransfer,
   encodeEncryptionPubKey,
+  encodeAllowlistUpdate,
   hashDomainMessage,
   hashMessage,
+  ALLOWLIST_UPDATE_TAG,
+  Allowlist,
+  type AllowlistUpdate,
   type DomainMessage,
   type Message,
   type MessageContext,
   type MessagePlaintext,
 } from "./message.js";
 export { root, getProof, verify } from "./merkle.js";
+export {
+  ALLOWLIST_UPDATE_TYPES,
+  HUB_ALLOWLIST_ABI,
+  SPOKE_ALLOWLIST_ABI,
+  allowlistUpdateDigest,
+  signAllowlistUpdate,
+} from "./allowlist.js";
 export { HUB_RELAY_ABI, relayPending, type RelayConfig, type RelayedMessage, type RelayState } from "./relay.js";
 export {
   DomainRelayer,
