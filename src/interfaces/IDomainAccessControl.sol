@@ -12,6 +12,8 @@ interface IDomainAccessPolicy {
     /// whole check). The client denies any call the policy makes, so decide from storage and
     /// the arguments alone. Anything but a canonical ABI `true` denies.
     /// A policy is asked about every contract it accepted, so `context` is chosen by others too.
+    /// Anyone can call a policy directly, so one that decides from private data should answer
+    /// only the spoke and whoever it trusts, such as `context`'s policy owner.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool);
 
     /// @notice Asked by the spoke, in a static call, when `target` names this policy. A

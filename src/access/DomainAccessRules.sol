@@ -5,9 +5,11 @@ import {IDomainAccessControl, IDomainAccessPolicy} from "../interfaces/IDomainAc
 
 /// @notice Example access policy: a rule table keyed by (target, selector), configured by each
 /// target's policy owner on `SPOKE`. A selector without a rule is open. Approved readers of a
-/// (target, selector) pass every rule.
+/// (target, selector) pass every rule. Only the spoke and a target's policy owner may ask
+/// `canCall` about it, and only the policy owner may read its rules.
 contract DomainAccessRules is IDomainAccessPolicy {
     error NotPolicyOwner();
+    error NotPolicyOwnerOrSpoke();
     error ZeroSpoke();
     error NoSubjectArguments();
 
@@ -33,10 +35,10 @@ contract DomainAccessRules is IDomainAccessPolicy {
     /// @notice Spoke whose `policyOwners` decide who may configure each target.
     IDomainAccessControl public immutable SPOKE;
 
-    /// @notice Rule for each (target, selector); an unset rule is `Open`.
-    mapping(address target => mapping(bytes4 selector => AccessRule rule)) public accessControl;
-    /// @notice Callers admitted to a (target, selector) under any rule.
-    mapping(address target => mapping(bytes4 selector => mapping(address reader => bool))) public approvedReaders;
+    /// @dev Rule for each (target, selector); an unset rule is `Open`.
+    mapping(address target => mapping(bytes4 selector => AccessRule rule)) internal _accessControl;
+    /// @dev Callers admitted to a (target, selector) under any rule.
+    mapping(address target => mapping(bytes4 selector => mapping(address reader => bool))) internal _approvedReaders;
 
     modifier onlyPolicyOwner(address target) {
         address policyOwner = SPOKE.policyOwners(target);
@@ -55,7 +57,7 @@ contract DomainAccessRules is IDomainAccessPolicy {
     {
         require(mode != AccessMode.SubjectMatch || subjectArguments != 0, NoSubjectArguments());
         uint16 subjects = mode == AccessMode.SubjectMatch ? subjectArguments : 0;
-        accessControl[target][selector] = AccessRule({mode: mode, subjectArguments: subjects});
+        _accessControl[target][selector] = AccessRule({mode: mode, subjectArguments: subjects});
         emit AccessControlSet(target, selector, mode, subjects);
     }
 
@@ -63,8 +65,31 @@ contract DomainAccessRules is IDomainAccessPolicy {
         external
         onlyPolicyOwner(target)
     {
-        approvedReaders[target][selector][reader] = allowed;
+        _approvedReaders[target][selector][reader] = allowed;
         emit ReaderAllowedSet(target, selector, reader, allowed);
+    }
+
+    /// @notice Rule for (`target`, `selector`); an unset rule is `Open`. Readable by the target's
+    /// policy owner only.
+    function accessControl(address target, bytes4 selector)
+        external
+        view
+        onlyPolicyOwner(target)
+        returns (AccessMode mode, uint16 subjectArguments)
+    {
+        AccessRule memory rule = _accessControl[target][selector];
+        return (rule.mode, rule.subjectArguments);
+    }
+
+    /// @notice Whether `reader` passes every rule of (`target`, `selector`). Readable by the
+    /// target's policy owner only.
+    function approvedReaders(address target, bytes4 selector, address reader)
+        external
+        view
+        onlyPolicyOwner(target)
+        returns (bool)
+    {
+        return _approvedReaders[target][selector][reader];
     }
 
     /// @inheritdoc IDomainAccessPolicy
@@ -75,11 +100,14 @@ contract DomainAccessRules is IDomainAccessPolicy {
 
     /// @inheritdoc IDomainAccessPolicy
     /// @dev Applies the rule stored for `context` and the calldata selector; no rule means allow.
+    /// Answers only the spoke and `context`'s policy owner. The spoke is compared first, since
+    /// the client denies any call a policy makes during an access check, the owner lookup's too.
     function canCall(address caller, address context, bytes calldata data) external view returns (bool) {
+        require(msg.sender == address(SPOKE) || msg.sender == SPOKE.policyOwners(context), NotPolicyOwnerOrSpoke());
         bytes4 selector = data.length < 4 ? bytes4(0) : bytes4(data[:4]);
-        AccessRule memory rule = accessControl[context][selector];
+        AccessRule memory rule = _accessControl[context][selector];
         if (rule.mode == AccessMode.Open) return true;
-        if (approvedReaders[context][selector][caller]) return true;
+        if (_approvedReaders[context][selector][caller]) return true;
         if (rule.mode == AccessMode.ReadersOnly) return false;
 
         // The caller must be the address in one of the rule's listed argument words. Listed
