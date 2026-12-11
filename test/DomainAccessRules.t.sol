@@ -55,7 +55,8 @@ contract DomainAccessRulesTest is DomainTestBase {
         return abi.encodeCall(IERC20.balanceOf, (subject));
     }
 
-    function _assertRule(bytes4 selector, DomainAccessRules.AccessMode mode, uint16 subjects) internal view {
+    function _assertRule(bytes4 selector, DomainAccessRules.AccessMode mode, uint16 subjects) internal {
+        vm.prank(policyOwner);
         (DomainAccessRules.AccessMode storedMode, uint16 storedSubjects) = rules.accessControl(token, selector);
         assertEq(uint8(storedMode), uint8(mode));
         assertEq(storedSubjects, subjects);
@@ -75,6 +76,7 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.prank(deployer);
         address unnamed = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
         _rule(unnamed, BALANCE_OF, READERS_ONLY, 0);
+        vm.prank(policyOwner);
         assertFalse(rules.canCall(alice, unnamed, _balance(alice)));
         assertTrue(spoke.canCall(alice, unnamed, _balance(alice)));
         vm.prank(policyOwner);
@@ -88,10 +90,11 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.prank(policyOwner);
         vm.expectRevert(DomainAccessRules.NotPolicyOwner.selector);
         foreign.setAccessControl(token, BALANCE_OF, READERS_ONLY, 0);
-        // Naming it anyway is the owner's choice: the foreign table has no row, so it admits.
+        // Naming it anyway is the owner's choice, but the foreign table answers only its own
+        // spoke, so it denies every call.
         vm.prank(policyOwner);
         spoke.setAccessPolicy(token, address(foreign));
-        assertTrue(spoke.canCall(bob, token, _balance(alice)));
+        assertFalse(spoke.canCall(bob, token, _balance(alice)));
     }
 
     function test_rowsSurviveClearingAndRenamingThePolicy() public {
@@ -123,6 +126,30 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.stopPrank();
     }
 
+    function testFuzz_onlySpokeAndPolicyOwnerCanQueryOrReadRules(address stranger) public {
+        vm.assume(stranger != policyOwner && stranger != address(spoke));
+        _rule(token, BALANCE_OF, SUBJECT_MATCH, 1);
+        _reader(token, BALANCE_OF, reader, true);
+        vm.startPrank(stranger);
+        vm.expectRevert(DomainAccessRules.NotPolicyOwnerOrSpoke.selector);
+        rules.canCall(bob, token, _balance(alice));
+        vm.expectRevert(DomainAccessRules.NotPolicyOwner.selector);
+        rules.accessControl(token, BALANCE_OF);
+        vm.expectRevert(DomainAccessRules.NotPolicyOwner.selector);
+        rules.approvedReaders(token, BALANCE_OF, reader);
+        vm.stopPrank();
+        vm.prank(policyOwner);
+        assertFalse(rules.canCall(bob, token, _balance(alice)));
+        assertTrue(spoke.canCall(reader, token, _balance(alice)));
+    }
+
+    function test_spokeQuerySkipsTheOwnerLookup() public {
+        // The client denies any call a policy makes during an access check.
+        _rule(token, BALANCE_OF, SUBJECT_MATCH, 1);
+        vm.expectCall(address(spoke), abi.encodeCall(IDomainAccessControl.policyOwners, (token)), 0);
+        assertTrue(spoke.canCall(alice, token, _balance(alice)));
+    }
+
     function test_ownersConfigureOnlyTheirOwnTargets() public {
         address other = _governed(bob);
         vm.prank(bob);
@@ -146,8 +173,9 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.stopPrank();
     }
 
-    function test_unconfiguredSelectorsAreAllowed() public view {
+    function test_unconfiguredSelectorsAreAllowed() public {
         assertTrue(spoke.canCall(bob, token, _balance(alice)));
+        vm.prank(policyOwner);
         assertTrue(rules.canCall(bob, token, _balance(alice)));
         assertTrue(spoke.canCall(bob, token, hex""));
     }
@@ -156,6 +184,7 @@ contract DomainAccessRulesTest is DomainTestBase {
         _rule(token, BALANCE_OF, SUBJECT_MATCH, 1);
         _reader(token, BALANCE_OF, reader, true);
         _assertRule(BALANCE_OF, SUBJECT_MATCH, 1);
+        vm.prank(policyOwner);
         assertTrue(rules.approvedReaders(token, BALANCE_OF, reader));
         assertTrue(spoke.canCall(alice, token, _balance(alice)));
         assertTrue(spoke.canCall(bob, token, _balance(bob)));
@@ -206,6 +235,7 @@ contract DomainAccessRulesTest is DomainTestBase {
         vm.expectEmit(true, true, true, true, address(rules));
         emit DomainAccessRules.ReaderAllowedSet(token, BALANCE_OF, reader, false);
         _reader(token, BALANCE_OF, reader, false);
+        vm.prank(policyOwner);
         assertFalse(rules.approvedReaders(token, BALANCE_OF, reader));
         assertFalse(spoke.canCall(reader, token, _balance(alice)));
         assertTrue(spoke.canCall(alice, token, _balance(alice)));
