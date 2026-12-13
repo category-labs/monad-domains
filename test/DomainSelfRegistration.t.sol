@@ -8,11 +8,11 @@ import {ConstantPolicy, SelectivePolicy, SelfOnlyPolicy} from "./mocks/AccessPol
 import {TestERC20} from "./mocks/TestERC20.sol";
 
 contract SelfRegisteringContract {
-    bool public immutable deniedDuringConstruction;
+    address public immutable policyDuringConstruction;
 
     constructor(IDomainAccessControl spoke, address owner, address policy) {
         spoke.selfRegisterPolicy(owner, policy);
-        deniedDuringConstruction = !spoke.canCall(owner, address(this), hex"");
+        policyDuringConstruction = spoke.accessPolicies(address(this));
     }
 }
 
@@ -45,12 +45,15 @@ contract DomainSelfRegistrationTest is Test {
         assertEq(address(target), predicted);
         assertEq(spoke.policyOwners(predicted), owner);
         assertEq(spoke.accessPolicies(predicted), policy);
-        assertTrue(target.deniedDuringConstruction());
+        assertEq(target.policyDuringConstruction(), policy);
+        vm.prank(address(spoke));
+        assertFalse(spoke.canCall(owner, predicted, hex""));
         vm.prank(owner);
         spoke.setLogReader(predicted, stranger, true);
         assertTrue(spoke.logReaders(predicted, stranger));
         vm.prank(owner);
         spoke.setAccessPolicy(predicted, address(0));
+        vm.prank(address(spoke));
         assertTrue(spoke.canCall(stranger, predicted, hex""));
     }
 
@@ -113,6 +116,7 @@ contract DomainSelfRegistrationTest is Test {
         spoke.selfRegisterPolicy(owner, target);
         assertEq(spoke.policyOwners(target), owner);
         assertEq(spoke.accessPolicies(target), target);
+        vm.prank(address(spoke));
         assertFalse(spoke.canCall(owner, target, hex""));
     }
 
@@ -137,14 +141,18 @@ contract DomainSelfRegistrationTest is Test {
         SelfRegisteringContract target = new SelfRegisteringContract(spoke, owner, address(0));
         assertEq(spoke.policyOwners(address(target)), owner);
         assertEq(spoke.accessPolicies(address(target)), address(0));
-        assertFalse(target.deniedDuringConstruction());
+        assertEq(target.policyDuringConstruction(), address(0));
+        vm.prank(address(spoke));
+        assertTrue(spoke.canCall(owner, address(target), hex""));
     }
 
     function test_deployContractPreservesMatchingConstructorRegistration() public {
         address deployed = spoke.deployContract(_initCode(owner), owner);
         assertEq(spoke.policyOwners(deployed), owner);
         assertEq(spoke.accessPolicies(deployed), policy);
-        assertTrue(SelfRegisteringContract(deployed).deniedDuringConstruction());
+        assertEq(SelfRegisteringContract(deployed).policyDuringConstruction(), policy);
+        vm.prank(address(spoke));
+        assertFalse(spoke.canCall(owner, deployed, hex""));
     }
 
     function test_deployContractRejectsConflictingConstructorOwnerAndRollsBack() public {
