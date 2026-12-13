@@ -75,6 +75,7 @@ interface IDomainAccessControl {
     function accessPolicies(address target) external view returns (address);
 
     /// @notice Verdict of the policy named for `context`; true without one.
+    /// @dev Callable only by the execution client's synthetic self-call (`msg.sender == address(this)`).
     function canCall(address caller, address context, bytes calldata data) external view returns (bool);
 
     /// @notice Policy-owner-only. Grant or revoke `reader`'s read access, enforced by the
