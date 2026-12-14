@@ -1,11 +1,23 @@
 export { setupDomain, type SetupConfig, type SetupResult } from "./setup.js";
 export {
   domainFeeCaps,
+  estimateDomainGas,
   HUB_INPUT_GAS_HEADROOM,
+  prepareDomainTransaction,
   readDomainGasPrice,
+  sendDomainTransaction,
+  sequenceToDomain,
   sequenceTransaction,
+  writeDomainContract,
+  type PrepareDomainTransactionParameters,
+  type PreparedDomainTransaction,
+  type SendDomainTransactionParameters,
+  type SendDomainTransactionReturnType,
   type SequenceConfig,
   type SequenceResult,
+  type SequenceToDomainParameters,
+  type SequenceToDomainReturnType,
+  type WriteDomainContractParameters,
 } from "./sequence.js";
 export { loadArtifact, type Artifact } from "./artifacts.js";
 export {

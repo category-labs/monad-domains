@@ -1,4 +1,5 @@
 import type { Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { DOMAIN_RPC_AUTH_HEADER, signDomainAccessToken } from "./chain.js";
 
 /**
@@ -17,7 +18,7 @@ async function main() {
     throw new Error(
       `access-token: DOMAIN_CHAIN_ID and ACCOUNT_KEY are required (the token goes in the ${DOMAIN_RPC_AUTH_HEADER} header)`,
     );
-  console.log(await signDomainAccessToken(key, BigInt(domainChainId)));
+  console.log(await signDomainAccessToken({ account: privateKeyToAccount(key), domainChainId: BigInt(domainChainId) }));
 }
 
 main().catch((error) => {

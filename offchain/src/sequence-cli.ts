@@ -10,8 +10,7 @@ import { sequenceTransaction, type SequenceConfig } from "./sequence.js";
  *   SENDER_KEY=0x...        \  # signs the domain tx and submits on the L1
  *   TO=0x...                \  # domain target (omit for a contract creation)
  *   [DATA=0x...]            \  # domain calldata (default 0x)
- *   [VALUE=0]               \  # domain native value in wei (default 0)
- *   [GAS=1000000]           \  # domain gas limit (default 1_000_000); the L1 fee is GAS * DOMAIN_GAS_PRICE
+ *   [GAS=1000000]           \  # domain gas limit (default 1_000_000); the L1 fee is GAS * DOMAIN_GAS_PRICE, or the hub's minimum if that is more
  *   [TX_NONCE=0]            \  # domain nonce; required unless DOMAIN_RPC_URL is set
  *   [DOMAIN_RPC_URL=...] \  # if set, the domain nonce is fetched from it
  *   [ENCRYPTION_PUB_KEY=0x...] \  # domain encryption public key; defaults to the hub's key
@@ -32,7 +31,6 @@ function main() {
   };
   if (process.env.TO) config.to = process.env.TO as Address;
   if (process.env.DATA) config.data = process.env.DATA as Hex;
-  if (process.env.VALUE) config.value = BigInt(process.env.VALUE);
   if (process.env.GAS) config.gas = BigInt(process.env.GAS);
   if (process.env.TX_NONCE) config.nonce = Number(process.env.TX_NONCE);
   if (process.env.DOMAIN_RPC_URL) config.domainRpcUrl = process.env.DOMAIN_RPC_URL;

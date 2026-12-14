@@ -20,7 +20,9 @@ to verify the ID of an already configured client.
 Every sequencing or message call on the hub carries a fee in L1 native tokens for the domain's fee
 recipient. `hub.DOMAIN_GAS_PRICE()` (50 gwei, read with `readDomainGasPrice`) prices one unit of
 domain gas: `npm run sequence` and `npm run setup` attach `gas * DOMAIN_GAS_PRICE` so the client
-executes the transaction. The same price is every domain block's base fee: nothing is charged
+executes the transaction. The hub rejects a sequencing call below
+`hub.minSequencingFee(payload length)`, and the sending helpers pay that minimum when the gas
+costs less. The same price is every domain block's base fee: nothing is charged
 on the domain, but a domain transaction must offer it as `maxFeePerGas` (`domainFeeCaps`), or
 the client includes it as failed without executing it. A `sendL1Message` / `bridgeToDomain` / domain-bound `relayDomainMessage`
 call must attach the fee of the gas its delivery needs, since the delivery runs with exactly that
@@ -35,6 +37,43 @@ block (it opens the domain's next block in the hub's input queue) and the first 
 checkpoint period. An estimate runs against the latest block, where both may already be open,
 so the tools add `HUB_INPUT_GAS_HEADROOM` to it; do the same for your own `sendL1Message`,
 `bridgeToDomain` and `sequenceToDomain` calls.
+
+## Sending domain transactions
+
+An application sends a domain transaction with the viem clients and accounts it already has: an
+L1 client and wallet, a client of the domain's RPC, and the account that signs for the domain.
+That account signs locally (`privateKeyToAccount`, `toAccount`, ...), since a wallet connected
+to the L1 does not sign for the domain's chain id; the L1 wallet only pays the fee.
+
+```ts
+import { createPublicClient, erc20Abi } from "viem";
+import { domainTransport, signDomainAccessToken, writeDomainContract } from "@domain-bridging/prover";
+
+// The domain RPC serves an account its own nonce and gas estimates, to a token the account signed.
+const token = await signDomainAccessToken({ account, domainChainId });
+const domain = createPublicClient({ transport: domainTransport(DOMAIN_RPC_URL, token) });
+
+const { l1TxHash, domainTxHash } = await writeDomainContract({
+  l1, wallet, domain, hub: HUB_ADDRESS, domainChainId, account,
+  address: TOKEN, abi: erc20Abi, functionName: "transfer", args: [recipient, amount],
+});
+await l1.waitForTransactionReceipt({ hash: l1TxHash });
+// The domain executes it in the block derived from that L1 block, under `domainTxHash`.
+```
+
+`writeDomainContract` and `sendDomainTransaction` (a raw `to` / `data`, or a creation) are
+`prepareDomainTransaction`, the account's `signTransaction` and `sequenceToDomain` in one call;
+use the three for the steps apart. `prepareDomainTransaction` reads the nonce from the domain and
+takes the gas limit from `estimateDomainGas`, the RPC's `eth_estimateGas`, unless they are given;
+with both given, `domain` can be left out.
+The estimate carries no margin, and a transaction that runs out of gas still costs its fee;
+`maxFee` refuses a fee above a limit. The domain counts a transaction in the nonce only once it
+has executed it, so pass `nonce` to send several without waiting for each.
+`sequenceToDomain` refuses a transaction the domain would drop or fail (unsigned, another chain
+id, value, a fee cap below `DOMAIN_GAS_PRICE`) and a wallet that is not on the hub's chain.
+`sendDomainTransaction` checks the wallet and the encryption key before the account signs.
+`sequenceTransaction` (`npm run sequence`) sends one from an RPC URL and one key, with the gas
+limit it is given (default 1,000,000) instead of an estimate.
 
 ## Transaction encryption
 

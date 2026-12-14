@@ -1,13 +1,25 @@
 import {
   createPublicClient,
   createWalletClient,
+  encodeFunctionData,
   http,
   keccak256,
   parseAbi,
   parseEventLogs,
+  parseTransaction,
+  size,
+  type Abi,
+  type Account,
   type Address,
+  type ContractFunctionArgs,
+  type ContractFunctionName,
+  type ContractFunctionParameters,
+  type EncodeFunctionDataParameters,
   type Hex,
+  type LocalAccount,
   type PublicClient,
+  type UnionOmit,
+  type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { domainTransportFor, fetchL1Chain } from "./chain.js";
@@ -54,6 +66,289 @@ export async function readDomainGasPrice(l1: PublicClient, hub: Address): Promis
   return l1.readContract({ address: hub, abi: HUB_SEQUENCING_ABI, functionName: "DOMAIN_GAS_PRICE" });
 }
 
+/**
+ * Gas a transaction needs on the domain: `eth_estimateGas` on the domain's RPC. The RPC runs
+ * it as the account its access token authenticates, which must be the sender.
+ */
+export async function estimateDomainGas(parameters: {
+  domain: PublicClient;
+  account: Account | Address;
+  /** Omit for a contract creation. */
+  to?: Address;
+  data?: Hex;
+}): Promise<bigint> {
+  const { domain, account, to, data } = parameters;
+  // Unprepared, viem sends the call as it is, and reads no block: the RPC serves blocks to operators only.
+  return domain.estimateGas({ account, to, data, prepare: false });
+}
+
+/** Where the nonce and the gas limit come from: the domain's RPC fills in the one not given, so it is optional only with both. */
+type DomainSource =
+  | {
+      /** Client of the domain's RPC presenting the sender's access token. */
+      domain: PublicClient;
+      /** Domain gas limit, which the L1 fee pays for. Default: `estimateDomainGas`. */
+      gas?: bigint;
+      /** Domain nonce of the sender. Default: read from the domain, which does not count transactions it has not executed yet. */
+      nonce?: number;
+    }
+  | { domain?: PublicClient; gas: bigint; nonce: number };
+
+export type PrepareDomainTransactionParameters = DomainSource & {
+  /** L1 client, where the hub lives. */
+  l1: PublicClient;
+  hub: Address;
+  domainChainId: bigint;
+  /** Sender of the domain transaction. */
+  account: Account | Address;
+  /** Domain target address. Omit for a contract creation. */
+  to?: Address;
+  /** Domain calldata, or creation code. Default `0x`. */
+  data?: Hex;
+};
+
+/** A domain transaction ready to sign: `account.signTransaction` takes it as it is. */
+export interface PreparedDomainTransaction {
+  type: "eip1559";
+  chainId: number;
+  nonce: number;
+  to?: Address;
+  data: Hex;
+  value: bigint;
+  gas: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}
+
+/**
+ * Fills in a domain transaction: an EIP-1559 transaction of the domain's chain id with zero
+ * value, the sender's nonce, a gas limit and the fee caps a domain block accepts (`domainFeeCaps`).
+ */
+export async function prepareDomainTransaction(
+  parameters: PrepareDomainTransactionParameters,
+): Promise<PreparedDomainTransaction> {
+  const { l1, domain, hub, domainChainId, account, to, data = "0x" } = parameters;
+  const sender = typeof account === "string" ? account : account.address;
+  const domainRpc = (): PublicClient => {
+    if (!domain) throw new Error("sequence: provide `domain`, or both `nonce` and `gas`");
+    return domain;
+  };
+  const [nonce, gas, domainGasPrice] = await Promise.all([
+    parameters.nonce ?? domainRpc().getTransactionCount({ address: sender }),
+    parameters.gas ?? estimateDomainGas({ domain: domainRpc(), account: sender, to, data }),
+    readDomainGasPrice(l1, hub),
+  ]);
+  return {
+    type: "eip1559",
+    chainId: Number(domainChainId),
+    nonce,
+    to,
+    data,
+    value: 0n,
+    gas,
+    ...domainFeeCaps(domainGasPrice),
+  };
+}
+
+export interface SequenceToDomainParameters {
+  /** L1 client, where the hub lives. */
+  l1: PublicClient;
+  /** L1 wallet that submits `sequenceToDomain` and pays its fee. */
+  wallet: WalletClient;
+  hub: Address;
+  domainChainId: bigint;
+  /** The signed domain transaction, as `signTransaction` returns it. */
+  rawTransaction: Hex;
+  /** Domain encryption public key. Default: the key the domain registered on the hub. A missing key is an error. */
+  encryptionPubKey?: Hex;
+  /** The most the L1 fee may be, in wei: a higher fee is refused. Default: no limit. */
+  maxFee?: bigint;
+}
+
+export interface SequenceToDomainReturnType {
+  /** The `sequenceToDomain` transaction hash on the L1. */
+  l1TxHash: Hex;
+  /** `keccak256(rawTransaction)` — how the domain will index this transaction. */
+  domainTxHash: Hex;
+  /** The fee paid on the L1: the price of the gas limit, or the hub's minimum for the payload if that is more. */
+  fee: bigint;
+}
+
+async function readEncryptionPubKey(l1: PublicClient, hub: Address, domainChainId: bigint) {
+  let encryptionPubKey: Hex;
+  try {
+    encryptionPubKey = await l1.readContract({
+      address: hub,
+      abi: HUB_SEQUENCING_ABI,
+      functionName: "encryptionPubKeys",
+      args: [domainChainId],
+    });
+  } catch (error) {
+    throw new Error(
+      `sequence: could not read the domain's encryption public key from hub ${hub}; pass encryptionPubKey explicitly ` +
+        `(${error instanceof Error ? error.message.split("\n")[0] : String(error)})`,
+    );
+  }
+  if (encryptionPubKey === "0x") {
+    throw new Error(
+      "sequence: domain has no encryption public key; register one before submitting private transactions",
+    );
+  }
+  return encryptionPubKey;
+}
+
+interface Sequencing {
+  /** The wallet's account, which pays the fee. */
+  account: Account;
+  domainGasPrice: bigint;
+  encryptionPubKey: Hex;
+}
+
+/**
+ * What sequencing takes besides the signed transaction. Refuses a wallet that has no account or
+ * is not on the hub's chain, and a domain without an encryption public key.
+ */
+async function prepareSequencing(
+  parameters: Omit<SequenceToDomainParameters, "rawTransaction" | "maxFee">,
+): Promise<Sequencing> {
+  const { l1, wallet, hub, domainChainId } = parameters;
+  const account = wallet.account;
+  if (!account) throw new Error("sequence: wallet has no account");
+
+  const [l1ChainId, walletChainId, domainGasPrice] = await Promise.all([
+    l1.getChainId(),
+    wallet.getChainId(),
+    readDomainGasPrice(l1, hub),
+  ]);
+  // On another network the fee would go to whatever has the hub's address there.
+  if (walletChainId !== l1ChainId) {
+    throw new Error(`sequence: the wallet is on chain ${walletChainId}, not the hub's chain ${l1ChainId}`);
+  }
+  const encryptionPubKey = parameters.encryptionPubKey ?? (await readEncryptionPubKey(l1, hub, domainChainId));
+  return { account, domainGasPrice, encryptionPubKey };
+}
+
+async function sequenceSigned(
+  parameters: SequenceToDomainParameters,
+  { account, domainGasPrice, encryptionPubKey }: Sequencing,
+): Promise<SequenceToDomainReturnType> {
+  const { l1, wallet, hub, domainChainId, rawTransaction, maxFee } = parameters;
+
+  // The fee is spent even when the domain drops the transaction or fails its validation.
+  const transaction = parseTransaction(rawTransaction);
+  if (transaction.r === undefined) throw new Error("sequence: the domain transaction is not signed");
+  if (transaction.chainId === undefined || BigInt(transaction.chainId) !== domainChainId) {
+    throw new Error(
+      `sequence: the domain transaction is signed for chain ${transaction.chainId}, not domain ${domainChainId}`,
+    );
+  }
+  if (transaction.value) {
+    throw new Error("sequence: the domain transaction carries value, and a domain has no native token");
+  }
+  const feeCap = transaction.maxFeePerGas ?? transaction.gasPrice ?? 0n;
+  if (feeCap < domainGasPrice) {
+    throw new Error(
+      `sequence: the domain transaction offers ${feeCap} wei per gas, below the domain gas price ${domainGasPrice}`,
+    );
+  }
+
+  const rlpTx = await encryptTransaction(encryptionPubKey, domainChainId, rawTransaction);
+  const minimumFee = await l1.readContract({
+    address: hub,
+    abi: HUB_SEQUENCING_ABI,
+    functionName: "minSequencingFee",
+    args: [BigInt(size(rlpTx))],
+  });
+  // The fee buys the gas limit, and the hub takes no less than its minimum for the payload.
+  const gasFee = (transaction.gas ?? 0n) * domainGasPrice;
+  const fee = gasFee > minimumFee ? gasFee : minimumFee;
+  if (maxFee !== undefined && fee > maxFee) throw new Error(`sequence: the fee ${fee} is above maxFee ${maxFee}`);
+  const request = {
+    account,
+    address: hub,
+    abi: HUB_SEQUENCING_ABI,
+    functionName: "sequenceToDomain",
+    args: [domainChainId, rlpTx],
+    value: fee,
+  } as const;
+  // Unprepared: for an account that signs locally, viem would fill in a nonce and fees here, and again to send.
+  const gas = (await l1.estimateContractGas({ ...request, prepare: false })) + HUB_INPUT_GAS_HEADROOM;
+  const l1TxHash = await wallet.writeContract({ ...request, chain: wallet.chain ?? l1.chain ?? null, gas });
+  return { l1TxHash, domainTxHash: keccak256(rawTransaction), fee };
+}
+
+/**
+ * Encrypts a signed domain transaction to the domain's encryption public key and hands it to
+ * `DomainHub.sequenceToDomain`, with the fee that buys its gas limit. Returns once the L1
+ * transaction is submitted: the domain executes the transaction in the block it derives from
+ * the L1 block that includes it. Refuses a transaction the domain would drop or fail, and a
+ * wallet that is not on the hub's chain.
+ */
+export async function sequenceToDomain(parameters: SequenceToDomainParameters): Promise<SequenceToDomainReturnType> {
+  return sequenceSigned(parameters, await prepareSequencing(parameters));
+}
+
+export type SendDomainTransactionParameters = UnionOmit<PrepareDomainTransactionParameters, "account"> & {
+  /** Signs the domain transaction: an account that signs locally, since no wallet is connected to a domain. */
+  account: LocalAccount;
+  /** L1 wallet that submits `sequenceToDomain` and pays its fee. */
+  wallet: WalletClient;
+  /** Domain encryption public key. Default: the key the domain registered on the hub. */
+  encryptionPubKey?: Hex;
+  /** The most the L1 fee may be, in wei: a higher fee is refused. Default: no limit, whatever the gas estimate. */
+  maxFee?: bigint;
+};
+
+export interface SendDomainTransactionReturnType extends SequenceToDomainReturnType {
+  /** The signed raw domain transaction that was sequenced. */
+  rawTransaction: Hex;
+}
+
+/**
+ * Sends a domain transaction in one call: prepares it (`prepareDomainTransaction`), signs it
+ * with `account` and sequences it through the hub from `wallet` (`sequenceToDomain`). The
+ * account signs only after the wallet and the domain's encryption public key have passed
+ * `sequenceToDomain`'s checks.
+ */
+export async function sendDomainTransaction(
+  parameters: SendDomainTransactionParameters,
+): Promise<SendDomainTransactionReturnType> {
+  const [sequencing, prepared] = await Promise.all([
+    prepareSequencing(parameters),
+    prepareDomainTransaction(parameters),
+  ]);
+  const rawTransaction = await parameters.account.signTransaction(prepared);
+  const sequenced = await sequenceSigned({ ...parameters, rawTransaction }, sequencing);
+  return { ...sequenced, rawTransaction };
+}
+
+type DomainWriteMutability = "nonpayable" | "payable";
+
+export type WriteDomainContractParameters<
+  abi extends Abi | readonly unknown[] = Abi,
+  functionName extends ContractFunctionName<abi, DomainWriteMutability> = ContractFunctionName<
+    abi,
+    DomainWriteMutability
+  >,
+  args extends ContractFunctionArgs<abi, DomainWriteMutability, functionName> = ContractFunctionArgs<
+    abi,
+    DomainWriteMutability,
+    functionName
+  >,
+> = ContractFunctionParameters<abi, DomainWriteMutability, functionName, args> &
+  UnionOmit<SendDomainTransactionParameters, "to" | "data">;
+
+/** Calls a function of a domain contract in a domain transaction (`sendDomainTransaction`). */
+export async function writeDomainContract<
+  const abi extends Abi | readonly unknown[],
+  functionName extends ContractFunctionName<abi, DomainWriteMutability>,
+  const args extends ContractFunctionArgs<abi, DomainWriteMutability, functionName>,
+>(parameters: WriteDomainContractParameters<abi, functionName, args>): Promise<SendDomainTransactionReturnType> {
+  const { abi, address, functionName, args, ...request } = parameters as WriteDomainContractParameters;
+  const data = encodeFunctionData({ abi, functionName, args } as EncodeFunctionDataParameters);
+  return sendDomainTransaction({ ...request, to: address, data });
+}
+
 export interface SequenceConfig {
   /** L1 RPC endpoint where the hub lives. */
   l1RpcUrl: string;
@@ -67,9 +362,7 @@ export interface SequenceConfig {
   to?: Address;
   /** Domain calldata. Default `0x`. */
   data?: Hex;
-  /** Domain native value. Default 0 (domains here have no native gas token; use wrapped MON). */
-  value?: bigint;
-  /** Domain gas limit stamped on the transaction; the L1 fee pays for exactly this much. Default 1_000_000. */
+  /** Domain gas limit stamped on the transaction, which the L1 fee pays for. Default 1_000_000. */
   gas?: bigint;
   /** Domain nonce for the sender. Required unless `domainRpcUrl` is given (then it is fetched). */
   nonce?: number;
@@ -90,116 +383,56 @@ export interface SequenceResult {
   domainTxHash: Hex;
   /** The signed raw domain transaction that was sequenced. */
   rawTransaction: Hex;
-  /** The fee paid on the L1: `gas * DOMAIN_GAS_PRICE`. */
+  /** The fee paid on the L1: the price of the gas limit, or the hub's minimum for the payload if that is more. */
   fee: bigint;
   /** The `DomainTransactionSequenced` event decoded from the receipt, or null if not found. */
   event: { domainChainId: bigint; fee: bigint } | null;
 }
 
 /**
- * Submits a domain transaction through the L1. A domain has no mempool: a transaction is a
- * normal signed domain transaction whose (encrypted) raw bytes are handed to
- * `DomainHub.sequenceToDomain` with a fee of `gas * DOMAIN_GAS_PRICE`, which buys exactly the
- * transaction's gas limit; nothing is charged on the domain. The hub forwards the fee to the fee
- * recipient and emits the payload; the domain client decrypts and executes it in the domain block
- * derived from that L1 block.
+ * Submits a domain transaction through the L1, from an RPC endpoint and one key. A domain has
+ * no mempool: a transaction is a normal signed domain transaction whose encrypted raw bytes are
+ * handed to `DomainHub.sequenceToDomain` with a fee that buys the transaction's gas limit;
+ * nothing is charged on the domain. The hub holds the fee for the fee recipient and emits the
+ * payload; the domain client decrypts and executes it in the domain block derived from that L1
+ * block. `sendDomainTransaction` is the same for clients and accounts the caller already has.
  */
 export async function sequenceTransaction(config: SequenceConfig): Promise<SequenceResult> {
-  const {
-    l1RpcUrl,
-    hub,
-    domainChainId,
-    senderKey,
-    to,
-    data = "0x",
-    value = 0n,
-    gas = 1_000_000n,
-    domainRpcUrl,
-    encryptionPubKey,
-  } = config;
+  const { l1RpcUrl, hub, domainChainId, senderKey, to, data, gas = 1_000_000n, domainRpcUrl } = config;
 
   const sender = privateKeyToAccount(senderKey);
   const l1Chain = await fetchL1Chain(l1RpcUrl);
   const l1 = createPublicClient({ chain: l1Chain, transport: http(l1RpcUrl) });
   const wallet = createWalletClient({ account: sender, chain: l1Chain, transport: http(l1RpcUrl) });
 
-  let nonce = config.nonce;
-  if (nonce === undefined) {
+  let nonceSource: { nonce: number } | { domain: PublicClient };
+  if (config.nonce !== undefined) {
+    nonceSource = { nonce: config.nonce };
+  } else {
     if (!domainRpcUrl) throw new Error("sequence: provide `nonce` or `domainRpcUrl` to look it up");
     // The domain RPC serves an account its own nonce, to a token the account signed.
-    const domain = createPublicClient({ transport: await domainTransportFor(domainRpcUrl, domainChainId, senderKey) });
-    nonce = await domain.getTransactionCount({ address: sender.address });
+    const transport = await domainTransportFor(domainRpcUrl, domainChainId, senderKey);
+    nonceSource = { domain: createPublicClient({ transport }) };
   }
 
   const latestBlock = await l1.getBlock({ blockTag: "latest" });
   // The fee never buys more than one L1 block of gas, so a larger limit could never execute.
   if (gas > latestBlock.gasLimit)
     throw new Error(`sequence: gas ${gas} exceeds the L1 block gas limit ${latestBlock.gasLimit}`);
-  const domainGasPrice = await readDomainGasPrice(l1, hub);
-  const rawTransaction = await sender.signTransaction({
-    type: "eip1559",
-    chainId: Number(domainChainId),
-    nonce,
+
+  const sent = await sendDomainTransaction({
+    l1,
+    wallet,
+    hub,
+    domainChainId,
+    account: sender,
     to,
     data,
-    value,
     gas,
-    ...domainFeeCaps(domainGasPrice),
+    encryptionPubKey: config.encryptionPubKey,
+    ...nonceSource,
   });
-  const domainTxHash = keccak256(rawTransaction);
-
-  let encryptionKey = encryptionPubKey;
-  if (!encryptionKey) {
-    let published: Hex;
-    try {
-      published = await l1.readContract({
-        address: hub,
-        abi: HUB_SEQUENCING_ABI,
-        functionName: "encryptionPubKeys",
-        args: [domainChainId],
-      });
-    } catch (error) {
-      throw new Error(
-        `sequence: could not read the domain's encryption public key from hub ${hub}; pass encryptionPubKey explicitly ` +
-          `(${error instanceof Error ? error.message.split("\n")[0] : String(error)})`,
-      );
-    }
-    if (published !== "0x") encryptionKey = published;
-  }
-  if (!encryptionKey || encryptionKey === "0x") {
-    throw new Error(
-      "sequence: domain has no encryption public key; register one before submitting private transactions",
-    );
-  }
-  const rlpTx = await encryptTransaction(encryptionKey, domainChainId, rawTransaction);
-
-  const fee = gas * domainGasPrice;
-  // The hub refuses a fee below its minimum for the payload's size.
-  const payloadLength = BigInt((rlpTx.length - 2) / 2);
-  const minimumFee = await l1.readContract({
-    address: hub,
-    abi: HUB_SEQUENCING_ABI,
-    functionName: "minSequencingFee",
-    args: [payloadLength],
-  });
-  if (fee < minimumFee) {
-    throw new Error(
-      `sequence: gas ${gas} pays ${fee} wei, below the hub's minimum of ${minimumFee} wei for a ${payloadLength}-byte payload`,
-    );
-  }
-  const request = {
-    account: sender,
-    address: hub,
-    abi: HUB_SEQUENCING_ABI,
-    functionName: "sequenceToDomain",
-    args: [domainChainId, rlpTx],
-    value: fee,
-  } as const;
-  const l1TxHash = await wallet.writeContract({
-    ...request,
-    gas: (await l1.estimateContractGas(request)) + HUB_INPUT_GAS_HEADROOM,
-  });
-  const receipt = await l1.waitForTransactionReceipt({ hash: l1TxHash });
+  const receipt = await l1.waitForTransactionReceipt({ hash: sent.l1TxHash });
   const [log] = parseEventLogs({
     abi: HUB_SEQUENCING_ABI,
     eventName: "DomainTransactionSequenced",
@@ -207,5 +440,5 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
   });
   const event = log ? { domainChainId: log.args.domainChainId, fee: log.args.fee } : null;
 
-  return { l1TxHash, domainTxHash, rawTransaction, fee, event };
+  return { ...sent, event };
 }
