@@ -4,6 +4,7 @@ import {
   encodePacked,
   keccak256,
   parseAbiParameters,
+  stringToHex,
   type Address,
   type Hex,
 } from "viem";
@@ -32,11 +33,15 @@ export interface DomainMessage {
   data: Hex;
 }
 
+/** Mirrors `MessageLib.DOMAIN_MESSAGE_V1_TAG`. */
+export const DOMAIN_MESSAGE_V1_TAG = keccak256(stringToHex("monad.domains.domain-message.v1"));
+
 export function hashDomainMessage(message: DomainMessage, context: MessageContext): Hex {
   return keccak256(
     encodeAbiParameters(
-      parseAbiParameters("uint256, address, uint64, uint64, address, address, uint256, bytes32, bytes32"),
+      parseAbiParameters("bytes32, uint256, address, uint64, uint64, address, address, uint256, bytes32, bytes32"),
       [
+        DOMAIN_MESSAGE_V1_TAG,
         context.l1ChainId,
         context.hub,
         message.sourceChainId,

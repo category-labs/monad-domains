@@ -156,7 +156,7 @@ test("hashDomainMessage matches MessageLib.hashDomainMessage", () => {
   };
   assert.equal(
     hashDomainMessage(toL1, VECTOR_CONTEXT),
-    "0xa0e7d092669d8549053b94ad7d773382718f697c90b97d1518cf69062af286b2",
+    "0x27e8ad5e6f4d5b622aa0afc4b7577e94a258a1cdcd0f17182deda3c83b219fc7",
   );
   const toDomain: DomainMessage = {
     ...toL1,
@@ -168,7 +168,7 @@ test("hashDomainMessage matches MessageLib.hashDomainMessage", () => {
   };
   assert.equal(
     hashDomainMessage(toDomain, VECTOR_CONTEXT),
-    "0x0006269e652eae44fcce4ec4b8c40d704df704e015584ce0749d3fe1eac3c4ef",
+    "0x28d9d0284467e88ab730d203e1f2eb7d51d3768a19e0fce5b6cb63f501722092",
   );
 });
 

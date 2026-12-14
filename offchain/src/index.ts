@@ -32,6 +32,7 @@ export {
 } from "./encryption-key.js";
 export {
   DOMAIN_MESSAGE_PARAMS,
+  DOMAIN_MESSAGE_V1_TAG,
   decodeDomainMessage,
   decodePlaintext,
   decodeTransfer,
