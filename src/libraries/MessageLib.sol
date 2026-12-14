@@ -20,7 +20,12 @@ library MessageLib {
         bytes data;
     }
 
-    /// @notice Binds the envelope to one protocol deployment as well as both domains.
+    /// @notice Leads the preimage of every domain message ID, so no other hash of the protocol
+    /// and no later envelope version can equal one.
+    bytes32 internal constant DOMAIN_MESSAGE_V1_TAG = keccak256("monad.domains.domain-message.v1");
+
+    /// @notice Binds the envelope to its version and one protocol deployment as well as both
+    /// domains.
     function hashDomainMessage(DomainMessage memory message, uint256 l1ChainId, address hub)
         internal
         pure
@@ -28,6 +33,7 @@ library MessageLib {
     {
         return keccak256(
             abi.encode(
+                DOMAIN_MESSAGE_V1_TAG,
                 l1ChainId,
                 hub,
                 message.sourceChainId,

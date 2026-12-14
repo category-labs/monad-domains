@@ -11,8 +11,8 @@ contract MessageLibTest is Test {
     /// @dev The hub `script/GenVectors.s.sol` deploys on chain 31337.
     address internal constant VECTOR_HUB = 0xf13D09eD3cbdD1C930d4de74808de1f33B6b3D4f;
     bytes32 internal constant MESSAGE_VECTOR = 0x08548102bde9d5f0068f47810b25ee91564645862dab30a200368a75a2396bd1;
-    bytes32 internal constant L1_BOUND_VECTOR = 0xa0e7d092669d8549053b94ad7d773382718f697c90b97d1518cf69062af286b2;
-    bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x0006269e652eae44fcce4ec4b8c40d704df704e015584ce0749d3fe1eac3c4ef;
+    bytes32 internal constant L1_BOUND_VECTOR = 0x27e8ad5e6f4d5b622aa0afc4b7577e94a258a1cdcd0f17182deda3c83b219fc7;
+    bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x28d9d0284467e88ab730d203e1f2eb7d51d3768a19e0fce5b6cb63f501722092;
     bytes32 internal constant ENCRYPTION_PUB_KEY_VECTOR =
         0xcf2f0b0b81bc8ae68309ecf2788871d9aa7960d10c7be08381788e5b37e5a24a;
     bytes32 internal constant PLAINTEXT_VECTOR = 0x7a9c9eb956b730e4846f08c2553b355ef73f56830298acb60d4666b3b5f8b0ef;
