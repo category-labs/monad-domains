@@ -7,7 +7,10 @@ test("domain fee caps offer the domain's base fee, the hub's gas price", () => {
   assert.deepEqual(domainFeeCaps(50_000_000_000n), { maxFeePerGas: 50_000_000_000n, maxPriorityFeePerGas: 0n });
 });
 
-for (const encryptionPubKey of [undefined, "0x"] as const) {
+for (const [encryptionPubKey, error] of [
+  [undefined, /domain has no encryption public key/],
+  ["0x", /encryption public key must be a 32-byte X25519 public key/],
+] as const) {
   test(`missing encryption public key never submits a plaintext transaction (${encryptionPubKey ?? "hub lookup"})`, async (t) => {
     t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
       assert.ok(typeof init.body === "string");
@@ -33,7 +36,7 @@ for (const encryptionPubKey of [undefined, "0x"] as const) {
         nonce: 0,
         encryptionPubKey,
       }),
-      /domain has no encryption public key/,
+      error,
     );
   });
 }

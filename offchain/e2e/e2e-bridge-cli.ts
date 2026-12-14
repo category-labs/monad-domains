@@ -153,7 +153,11 @@ async function domainClient(chainId: bigint, url: string, key: Hex): Promise<Pub
   });
   return createPublicClient({
     chain,
-    transport: domainTransport(url, await signDomainAccessToken(key, chainId), { batch: true }),
+    transport: domainTransport(
+      url,
+      await signDomainAccessToken({ account: privateKeyToAccount(key), domainChainId: chainId }),
+      { batch: true },
+    ),
   });
 }
 
@@ -328,9 +332,9 @@ async function main() {
   // -------------------------------------------------------------------------
   step("1b. the domain RPC: nothing without a token, a user's own data only");
   // -------------------------------------------------------------------------
-  const aliceTokenA = await signDomainAccessToken(ALICE_KEY, DOMAIN_A);
-  const aliceTokenB = await signDomainAccessToken(ALICE_KEY, DOMAIN_B);
-  const adminTokenA = await signDomainAccessToken(ADMIN_KEY, DOMAIN_A);
+  const aliceTokenA = await signDomainAccessToken({ account: alice, domainChainId: DOMAIN_A });
+  const aliceTokenB = await signDomainAccessToken({ account: alice, domainChainId: DOMAIN_B });
+  const adminTokenA = await signDomainAccessToken({ account: admin, domainChainId: DOMAIN_A });
   const spokeCall = {
     to: DOMAIN_SPOKE,
     data: encodeFunctionData({ abi: SPOKE_ABI, functionName: "domainMessageCount" }),
@@ -847,7 +851,7 @@ async function main() {
   );
 
   // The same policies decide what a user's call may read: only the account `balanceOf` names.
-  const bobTokenB = await signDomainAccessToken(BOB_KEY, DOMAIN_B);
+  const bobTokenB = await signDomainAccessToken({ account: privateKeyToAccount(BOB_KEY), domainChainId: DOMAIN_B });
   const balanceOfCall = (account: Address) => ({
     to: bridgedOnB,
     data: encodeFunctionData({ abi: bridgedArt.abi, functionName: "balanceOf", args: [account] }),
