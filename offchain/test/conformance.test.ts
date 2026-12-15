@@ -105,6 +105,40 @@ test("every generated proof verifies against the root (sizes 1..9)", () => {
   }
 });
 
+test("Merkle helpers reject malformed hashes in every input position", () => {
+  const [a, b] = EXPECTED_LEAVES;
+  const invalid = [
+    null,
+    7,
+    "hello",
+    a.slice(2),
+    "0x",
+    "0xa",
+    a.slice(0, -2),
+    a.slice(0, -1),
+    `${a}00`,
+    `0x${"zz".repeat(32)}`,
+  ];
+  for (const value of invalid) {
+    const bad = value as Hex;
+    assert.throws(() => root([bad]), /leaf 0.*32-byte hex/);
+    assert.throws(() => root([a, bad]), /leaf 1.*32-byte hex/);
+    assert.throws(() => getProof([bad], 0), /leaf 0.*32-byte hex/);
+    assert.throws(() => getProof([a, bad, b], 2), /leaf 1.*32-byte hex/);
+    assert.throws(() => verify([], a, bad), /leaf.*32-byte hex/);
+    assert.throws(() => verify([], bad, a), /root.*32-byte hex/);
+    assert.throws(() => verify([b, bad], a, a), /proof element 1.*32-byte hex/);
+  }
+});
+
+test("Merkle helpers accept uppercase hex digits", () => {
+  const [a, b] = EXPECTED_LEAVES;
+  const upper: Hex = `0x${a.slice(2).toUpperCase()}`;
+  assert.equal(root([upper, b]), EXPECTED_ROOTS[1]);
+  assert.ok(verify(getProof([upper, b], 1), EXPECTED_ROOTS[1], b));
+  assert.ok(verify([], upper, a));
+});
+
 test("proveMessage builds a proof consumable against the batch anchor", () => {
   const batch: RecordedMessage[] = EXPECTED_LEAVES.map((messageHash, i) => ({
     message: vectorMessage(i),
