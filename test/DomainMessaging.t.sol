@@ -1143,6 +1143,17 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(address(hub).balance, 0);
     }
 
+    function test_withdrawFees_ignoresLargeReturnData() public {
+        address recipient = address(new LargeReturnFeeRecipient());
+        _register("fee", recipient, ENCRYPTION_PUB_KEY, 1);
+        vm.prank(alice);
+        hub.sequenceToDomain{value: 0.1 ether}(feeChainId, hex"c0ffee");
+
+        hub.withdrawFees{gas: 750_000}(feeChainId);
+        assertEq(recipient.balance, 0.1 ether);
+        assertEq(hub.accruedFees(feeChainId), 0);
+    }
+
     function test_withdrawFees_keepsDomainsSeparate() public {
         _register("fee", feeRecipient, ENCRYPTION_PUB_KEY, 1);
         vm.startPrank(alice);
@@ -1191,6 +1202,14 @@ contract DomainMessagingTest is DomainTestBase {
 
 /// @dev Fee recipient without a payable fallback: any payment to it reverts.
 contract RejectingFeeRecipient {}
+
+contract LargeReturnFeeRecipient {
+    receive() external payable {
+        assembly {
+            return(0, 0x700000)
+        }
+    }
+}
 
 /// @dev Fee recipient that asks for its domain's fees again while it is being paid.
 contract ReentrantFeeRecipient {

@@ -568,7 +568,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         require(recipient != address(0), DomainNotRegistered(domainChainId));
         uint256 amount = accruedFees[domainChainId];
         accruedFees[domainChainId] = 0;
-        (bool success,) = recipient.call{value: amount}("");
+        bool success = LowLevelCall.callNoReturn(recipient, amount, "");
         require(success, FeeTransferFailed(recipient, amount));
         emit FeesWithdrawn(domainChainId, recipient, amount);
     }
