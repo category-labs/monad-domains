@@ -262,8 +262,11 @@ contract DomainSpoke is IDomainSpoke {
         // The sender travels inside the sealed plaintext, so the envelope names nobody. The
         // ciphertext already hides the content, so the envelope carries no salt.
         bytes memory plaintext = MessageLib.encodePlaintext(msg.sender, to, data);
+        // The fixed encryption precompile returns ciphertext without calling the spoke.
+        // forge-lint: disable-start(reentrancy-no-eth)
         bytes memory ciphertext = IDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE)
             .sealMessage(destinationChainId, domainMessageCount, plaintext);
+        // forge-lint: disable-end(reentrancy-no-eth)
         // A ciphertext is longer than what it seals: an empty or echoed result is not one.
         require(ciphertext.length > plaintext.length, InvalidCiphertext());
         messageId = _recordDomainMessage(destinationChainId, address(0), address(0), ciphertext, bytes32(0));

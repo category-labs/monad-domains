@@ -97,7 +97,7 @@ contract DomainAllowlistTest is DomainTestBase {
         uint256 nonce = hub.l1MessageCounts(CHAIN_ID);
         hub.updateAllowlist{value: fee}(CHAIN_ID, update, _sign(CHAIN_ID, update, _keys(K1, K2)));
         return MessageLib.Message({
-            sourceChainId: uint64(block.chainid),
+            sourceChainId: uint64(vm.getChainId()),
             destinationChainId: CHAIN_ID,
             from: address(hub),
             to: address(spoke),
