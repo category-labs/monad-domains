@@ -174,6 +174,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         _openBlock(queue, state, queueConfig, 0, 0);
         InputQueue.storeState(queue, state);
         // The first checkpoint is the first scheduled height that covers the registering block.
+        // forge-lint: disable-next-line(divide-before-multiply)
         domainBlockNumbers[domainChainId] = uint64((block.number - 1) / checkpointInterval * checkpointInterval);
 
         DomainConfig storage config = _configs[domainChainId];

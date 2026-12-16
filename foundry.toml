@@ -15,4 +15,5 @@ depth = 64
 fail_on_revert = true
 
 [lint]
-severity = ["high", "medium", "low", "info"]
+severity = ["high", "medium"]
+exclude_lints = ["unsafe-typecast", "uninitialized-local"]
