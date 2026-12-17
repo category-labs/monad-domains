@@ -13,7 +13,8 @@ import {IDomainHub} from "../interfaces/IDomain.sol";
 ///                   bits cleared
 ///   base + 0        latest block: `gasSold(64) | inputWords(64) | l1BlockNumber(64) | domainBlockNumber(64)`
 ///   base + 1        queue state: `messageCount(64) | firstPeriod(64) | tail(64) | head(64)`
-///   base + 2        config: `zero(184) | maxUnattestedPeriods(8) | checkpointInterval(64)`
+///   base + 2        config: `zero(152) | latestEncryptionKeyId(32) | maxUnattestedPeriods(8) |
+///                   checkpointInterval(64)`
 ///   base + 3..52    checkpoint table: `zero(128) | period(64) | position(64)`, the item of
 ///                   period `p` at `base + 3 + p % 50`
 ///   base + 53..127  unused
@@ -34,6 +35,9 @@ import {IDomainHub} from "../interfaces/IDomain.sol";
 ///   transaction        `rlpTx`
 ///   message            `sourceChainId(8) | from(20) | to(20) | nonce(8) | data`
 ///   encrypted message  `sourceChainId(8) | sourceNonce(8) | nonce(8) | ciphertext`
+///
+/// `rlpTx` and `ciphertext` are both sealed to the domain: `keyId(4) | enc | ct`, where
+/// `keyId` names one of the domain's encryption keys at the hub.
 ///
 /// No word written to the ring is zero unless `prevrandao` is, so once it has been lapped a
 /// write only replaces a nonzero word and pays no state growth.
@@ -128,12 +132,21 @@ library InputQueue {
         return load(queue, CONFIG);
     }
 
-    function storeConfig(uint256 queue, uint64 checkpointInterval, uint8 maxUnattestedPeriods)
-        internal
-        returns (uint256 config)
-    {
-        config = (uint256(maxUnattestedPeriods) << 64) | checkpointInterval;
+    function storeConfig(
+        uint256 queue,
+        uint64 checkpointInterval,
+        uint8 maxUnattestedPeriods,
+        uint32 latestKeyId
+    ) internal returns (uint256 config) {
+        config = (uint256(latestKeyId) << 72) | (uint256(maxUnattestedPeriods) << 64) | checkpointInterval;
         store(queue, CONFIG, config);
+    }
+
+    /// @dev Id of the domain's latest encryption key: every ciphertext sealed to the domain
+    /// names a key from 1 up to it.
+    function latestEncryptionKeyId(uint256 config) internal pure returns (uint32) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint32(config >> 72);
     }
 
     function unpackConfig(uint256 config)

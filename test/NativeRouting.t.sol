@@ -50,8 +50,8 @@ contract NativeRoutingTest is DomainTestBase {
         receiver = new CrossDomainReceiver(address(spokeB), A, alice);
         precompile = _deployEncryptionPrecompile();
         // Spoke A learns B's and C's keys from the hub before it can seal to them.
-        _deliverEncryptionPubKey(hub, spokeA, B);
-        _deliverEncryptionPubKey(hub, spokeA, C);
+        _deliverEncryptionKey(hub, spokeA, B);
+        _deliverEncryptionKey(hub, spokeA, C);
         vm.deal(makeAddr("relayer"), 100 ether);
         vm.deal(alice, 100 ether);
     }
@@ -128,7 +128,7 @@ contract NativeRoutingTest is DomainTestBase {
         returns (MessageLib.Message memory)
     {
         (bool opened, address from, address to, bytes memory data) =
-            _openMessage(ciphertext, source, destination, sourceNonce, bytes32(hub.encryptionPubKeys(destination)));
+            _openMessage(ciphertext, source, destination, sourceNonce, hub.latestEncryptionKeys(destination));
         assertTrue(opened, "the destination client must open the forwarded ciphertext");
         return MessageLib.Message({
             sourceChainId: source, destinationChainId: destination, from: from, to: to, data: data, nonce: nonce
@@ -169,20 +169,20 @@ contract NativeRoutingTest is DomainTestBase {
         assertEq(message.to, address(0), "the envelope hides the target");
 
         // Sealed by spoke A, for B, under this envelope's nonce.
-        (address sealer, uint64 source, uint64 destination, uint256 sequence, bytes32 key, bytes memory plaintext) =
-            precompile.openMessage(message.data);
-        assertEq(sealer, address(spokeA));
-        assertEq(source, A);
-        assertEq(destination, B);
-        assertEq(sequence, 0);
-        assertEq(key, bytes32(hub.encryptionPubKeys(B)), "sealed under B's registered key");
-        assertEq(plaintext, MessageLib.encodePlaintext(alice, address(receiver), hex"abcd"));
+        MockDomainEncryption.Opened memory opened = precompile.openMessage(message.data);
+        assertEq(opened.sealer, address(spokeA));
+        assertEq(opened.sourceChainId, A);
+        assertEq(opened.destinationChainId, B);
+        assertEq(opened.sequenceNumber, 0);
+        MessageLib.EncryptionKey memory keyB = hub.latestEncryptionKeys(B);
+        assertEq(opened.keyId, keyB.id, "named by its key id");
+        assertEq(opened.publicKeyHash, keccak256(keyB.publicKey), "sealed under B's registered key");
+        assertEq(opened.plaintext, MessageLib.encodePlaintext(alice, address(receiver), hex"abcd"));
         assertEq(precompile.seals(), 1);
 
         // The next envelope is sealed under the next nonce.
         MessageLib.DomainMessage memory next = _send(address(receiver), hex"");
-        (,,, sequence,,) = precompile.openMessage(next.data);
-        assertEq(sequence, 1);
+        assertEq(precompile.openMessage(next.data).sequenceNumber, 1);
         assertEq(next.sourceNonce, 1);
     }
 
@@ -203,7 +203,7 @@ contract NativeRoutingTest is DomainTestBase {
         vm.expectRevert(IDomainAccessControl.ZeroAddress.selector);
         spokeA.sendDomainMessage(B, address(0), hex"");
         // Spoke A holds no key for domain 1234.
-        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionPubKey.selector, uint64(1234)));
+        vm.expectRevert(abi.encodeWithSelector(IDomainSpoke.NoEncryptionKey.selector, uint64(1234)));
         spokeA.sendDomainMessage(1234, address(receiver), hex"");
         vm.stopPrank();
         vm.chainId(L1);
@@ -492,7 +492,7 @@ contract NativeRoutingTest is DomainTestBase {
         MessageLib.DomainMessage memory first = _send(address(receiver), hex"");
         _deliver(_route(first));
         DomainSpoke spokeC = new DomainSpoke(C, L1, address(hub));
-        _deliverEncryptionPubKey(hub, spokeC, B);
+        _deliverEncryptionKey(hub, spokeC, B);
         MessageLib.DomainMessage memory second = _sendFrom(spokeC, B, address(receiver), hex"");
         assertNotEq(_id(first), _id(second));
         bytes32 anchor = _attestBatch(hub, spokeC, KEY);
@@ -677,7 +677,7 @@ contract NativeRoutingTest is DomainTestBase {
     /// another domain. The hub forwards both; neither destination client can open its copy.
     function test_ciphertextOpensOnlyAsTheMessageItWasSealedAs() public {
         MessageLib.DomainMessage memory message = _send(address(receiver), hex"1234");
-        bytes32 keyB = bytes32(hub.encryptionPubKeys(B));
+        MessageLib.EncryptionKey memory keyB = hub.latestEncryptionKeys(B);
         (bool opened,,,) = _openMessage(message.data, A, B, message.sourceNonce, keyB);
         assertTrue(opened);
 
@@ -692,7 +692,7 @@ contract NativeRoutingTest is DomainTestBase {
         replayed.destinationChainId = C;
         _post(hub, A, _id(replayed));
         assertTrue(hub.relayDomainMessage{value: DELIVERY_FEE}(replayed, _id(replayed), new bytes32[](0)));
-        (opened,,,) = _openMessage(replayed.data, A, C, replayed.sourceNonce, bytes32(hub.encryptionPubKeys(C)));
+        (opened,,,) = _openMessage(replayed.data, A, C, replayed.sourceNonce, hub.latestEncryptionKeys(C));
         assertFalse(opened, "another destination");
 
         (opened,,,) = _openMessage(message.data, C, B, message.sourceNonce, keyB);

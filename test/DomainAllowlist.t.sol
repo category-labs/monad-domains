@@ -438,7 +438,7 @@ contract DomainAllowlistTest is DomainTestBase {
         spoke.relayL1Message(message);
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
         assertEq(spoke.nextAllowlistNonce(), 0);
-        assertEq(spoke.encryptionPubKeys(0), bytes32(0));
+        assertEq(spoke.encryptionKeys(0).id, 0);
     }
 
     function test_failedAllowlistUpdateIsRetryable() public {

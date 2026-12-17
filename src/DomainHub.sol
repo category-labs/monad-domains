@@ -30,8 +30,12 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     bytes32 public constant ALLOWLIST_UPDATE_TYPEHASH = keccak256(
         "AllowlistUpdate(uint64 domainChainId,uint256 nonce,uint8 list,bool enforced,address[] added,address[] removed)"
     );
-    /// @notice Length of an X25519 public key: the only accepted encryption public key encoding.
-    uint256 public constant ENCRYPTION_PUB_KEY_LENGTH = 32;
+    /// @notice HPKE identifiers (RFC 9180 registries) of the algorithms in the suites the hub
+    /// takes keys for: X25519 or ML-KEM-768 as the KEM, each with HKDF-SHA256 and AES-128-GCM.
+    uint16 public constant KEM_X25519_HKDF_SHA256 = 0x0020;
+    uint16 public constant KEM_ML_KEM_768 = 0x0041;
+    uint16 public constant KDF_HKDF_SHA256 = 0x0001;
+    uint16 public constant AEAD_AES_128_GCM = 0x0001;
     /// @notice Price of one unit of domain gas, in wei; mirrored by the execution client.
     uint256 public constant DOMAIN_GAS_PRICE = 50 gwei;
     /// @notice Gas every sequenced transaction must buy: a transaction's intrinsic gas.
@@ -48,6 +52,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     /// @notice Gas an allowlist update's delivery needs per account it adds or removes, beyond
     /// its payload: the spoke's storage write for a new account.
     uint256 public constant ALLOWLIST_GAS_PER_ACCOUNT = 32_000;
+    /// @notice Gas an encryption key's delivery needs per storage word the spoke writes for it,
+    /// beyond its payload: a new word each.
+    uint256 public constant ENCRYPTION_KEY_GAS_PER_WORD = 32_000;
     /// @notice Most gas each domain may sell per L1 block, across sequencing and messages.
     uint256 public constant DOMAIN_BLOCK_GAS_LIMIT = 150_000_000;
     /// @notice Most input queue words each domain's inputs may take per L1 block: a tenth of
@@ -58,7 +65,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     address public immutable SLOT_NUMBER_PROBE;
 
     /// @dev A domain's registration. Its per-input state lives in the first page of its input
-    /// queue, with copies of the checkpoint interval and the period limit for sequencing.
+    /// queue, with copies of the checkpoint interval and the period limit for sequencing, and
+    /// the id of its latest encryption key.
     struct DomainConfig {
         /// @dev Attested block numbers must be multiples of this interval.
         uint64 checkpointInterval;
@@ -71,9 +79,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         /// of the validators.
         uint256 quorum;
         address[] validators;
-        /// @dev X25519 public key domain transactions and messages from other domains are
-        /// encrypted to.
-        bytes encryptionPubKey;
+        /// @dev Every encryption key the domain has had, by id; the latest id is in the queue's
+        /// config word.
+        mapping(uint32 keyId => MessageLib.EncryptionKey key) encryptionKeys;
         mapping(address account => bool) isValidator;
     }
 
@@ -144,7 +152,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         address[] calldata validators,
         uint256 quorum,
         address feeRecipient,
-        bytes calldata encryptionPubKey,
+        MessageLib.EncryptionKey calldata encryptionKey,
         uint64 checkpointInterval,
         uint8 maxUnattestedPeriods_
     ) external returns (uint64 domainChainId) {
@@ -161,13 +169,10 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             maxUnattestedPeriods_ != 0 && maxUnattestedPeriods_ <= InputQueue.MAX_PERIODS,
             InvalidMaxUnattestedPeriods(InputQueue.MAX_PERIODS)
         );
-        // All zero is not a usable X25519 public key.
-        require(
-            encryptionPubKey.length == ENCRYPTION_PUB_KEY_LENGTH && bytes32(encryptionPubKey) != 0,
-            InvalidEncryptionPubKey()
-        );
+        require(encryptionKey.id == 1, InvalidEncryptionKeyId(1));
+        _requireValidEncryptionKey(encryptionKey);
 
-        uint256 queueConfig = InputQueue.storeConfig(queue, checkpointInterval, maxUnattestedPeriods_);
+        uint256 queueConfig = InputQueue.storeConfig(queue, checkpointInterval, maxUnattestedPeriods_, 1);
         // The registering L1 block is the domain's block 0.
         InputQueue.storeLatest(queue, InputQueue.openLatest(uint64(block.number), 0));
         InputQueue.State memory state;
@@ -182,7 +187,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         config.maxUnattestedPeriods = maxUnattestedPeriods_;
         config.feeRecipient = feeRecipient;
         config.quorum = quorum;
-        config.encryptionPubKey = encryptionPubKey;
+        config.encryptionKeys[1] = encryptionKey;
         for (uint256 i = 0; i < validators.length; i++) {
             address validator = validators[i];
             require(validator != address(0), ZeroValidator());
@@ -192,7 +197,24 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         }
 
         emit DomainRegistered(domainChainId, feeRecipient, checkpointInterval);
-        emit EncryptionPubKeyRegistered(domainChainId, encryptionPubKey);
+        emit EncryptionKeyRegistered(domainChainId, encryptionKey);
+    }
+
+    function encryptionPubKeyLength(uint16 kem, uint16 kdf, uint16 aead) public pure returns (uint256) {
+        if (kdf != KDF_HKDF_SHA256 || aead != AEAD_AES_128_GCM) return 0;
+        if (kem == KEM_X25519_HKDF_SHA256) return 32;
+        if (kem == KEM_ML_KEM_768) return 1184;
+        return 0;
+    }
+
+    /// @dev Reverts unless the hub takes keys for `key`'s suite and `key` has that suite's
+    /// public key length. Nothing beyond the length is checked, except that an X25519 key is
+    /// not all zero.
+    function _requireValidEncryptionKey(MessageLib.EncryptionKey calldata key) internal pure {
+        uint256 length = encryptionPubKeyLength(key.kem, key.kdf, key.aead);
+        require(length != 0, UnsupportedEncryptionSuite(key.kem, key.kdf, key.aead));
+        require(key.publicKey.length == length, InvalidEncryptionPubKey());
+        require(key.kem != KEM_X25519_HKDF_SHA256 || bytes32(key.publicKey) != 0, InvalidEncryptionPubKey());
     }
 
     function isDomainRegistered(uint64 domainChainId) public view returns (bool) {
@@ -219,8 +241,29 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         return _configs[domainChainId].maxUnattestedPeriods;
     }
 
-    function encryptionPubKeys(uint64 domainChainId) external view returns (bytes memory) {
-        return _configs[domainChainId].encryptionPubKey;
+    function latestEncryptionKeys(uint64 domainChainId) external view returns (MessageLib.EncryptionKey memory) {
+        return _configs[domainChainId].encryptionKeys[_latestEncryptionKeyId(domainChainId)];
+    }
+
+    function encryptionKeys(uint64 domainChainId, uint32 keyId)
+        external
+        view
+        returns (MessageLib.EncryptionKey memory)
+    {
+        return _configs[domainChainId].encryptionKeys[keyId];
+    }
+
+    /// @dev Zero for an unregistered domain.
+    function _latestEncryptionKeyId(uint64 domainChainId) internal view returns (uint32) {
+        return InputQueue.latestEncryptionKeyId(InputQueue.loadConfig(InputQueue.base(domainChainId)));
+    }
+
+    /// @dev Reverts unless `keyId` is one of the domain's keys, given its queue's config word.
+    function _requireKnownKey(uint64 domainChainId, uint256 config, uint32 keyId) internal pure {
+        require(
+            keyId != 0 && keyId <= InputQueue.latestEncryptionKeyId(config),
+            UnknownEncryptionKey(domainChainId, keyId)
+        );
     }
 
     // ---------------------------------------------------------------------
@@ -369,6 +412,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     function sequenceToDomain(uint64 domainChainId, bytes calldata rlpTx) external payable {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
+        _requireKnownKey(
+            domainChainId, config, rlpTx.length < MessageLib.KEY_ID_LENGTH ? 0 : uint32(bytes4(rlpTx[:4]))
+        );
         uint256 minFee = minSequencingFee(rlpTx.length);
         require(msg.value >= minFee, SequencingFeeTooLow(minFee));
         _recordInput(queue, config, InputQueue.loadState(queue), InputQueue.TRANSACTION, msg.value, rlpTx);
@@ -388,18 +434,23 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         _sendL1Message(domainChainId, SafeCast.toUint64(block.chainid), msg.sender, to, data, msg.value);
     }
 
-    function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) external payable {
-        bytes memory encryptionPubKey = _configs[keyChainId].encryptionPubKey;
-        require(encryptionPubKey.length != 0, NoEncryptionPubKey(keyChainId));
+    function minEncryptionKeyFee(uint256 dataLength, uint256 keyLength) public pure returns (uint256) {
+        // The spoke writes the word holding the id and the suite, the key's length word and the
+        // key itself.
+        uint256 words = 2 + (keyLength + 31) / 32;
+        return minDeliveryFee(dataLength) + ENCRYPTION_KEY_GAS_PER_WORD * words * DOMAIN_GAS_PRICE;
+    }
+
+    function sendEncryptionKey(uint64 domainChainId, uint64 keyChainId) external payable {
+        uint32 keyId = _latestEncryptionKeyId(keyChainId);
+        // Every registered domain has a key.
+        require(keyId != 0, DomainNotRegistered(keyChainId));
+        MessageLib.EncryptionKey memory key = _configs[keyChainId].encryptionKeys[keyId];
+        bytes memory data = MessageLib.encodeEncryptionKey(keyChainId, key);
+        uint256 minFee = minEncryptionKeyFee(data.length, key.publicKey.length);
+        require(msg.value >= minFee, DeliveryFeeTooLow(minFee));
         // The hub itself is the sender, which is how the spoke recognizes the hub's own messages.
-        _sendL1Message(
-            domainChainId,
-            SafeCast.toUint64(block.chainid),
-            address(this),
-            DOMAIN_SPOKE,
-            MessageLib.encodeEncryptionPubKey(keyChainId, bytes32(encryptionPubKey)),
-            msg.value
-        );
+        _sendL1Message(domainChainId, SafeCast.toUint64(block.chainid), address(this), DOMAIN_SPOKE, data, msg.value);
     }
 
     /// @dev Charges `fee` for the delivery, assigns the next delivery nonce of `domainChainId`,
@@ -453,7 +504,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
-        require(_configs[domainChainId].encryptionPubKey.length != 0, NoEncryptionPubKey(domainChainId));
+        _requireKnownKey(domainChainId, config, MessageLib.keyIdOf(ciphertext));
         {
             uint256 minFee = minDeliveryFee(ciphertext.length);
             require(fee >= minFee, DeliveryFeeTooLow(minFee));

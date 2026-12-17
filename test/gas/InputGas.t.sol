@@ -44,7 +44,7 @@ contract InputGasTest is DomainTestBase {
             _addresses(_keys(KEY)),
             1,
             feeRecipient,
-            _encryptionPubKey(CHAIN_ID),
+            _encryptionKey(CHAIN_ID),
             CHECKPOINT_INTERVAL,
             MAX_UNATTESTED_PERIODS
         );
@@ -97,7 +97,7 @@ contract InputGasTest is DomainTestBase {
                 }
             }
         }
-        _send(DomainHub.sequenceToDomain.selector, abi.encode(CHAIN_ID, _bytes(100, 0)), 100_000, true);
+        _send(DomainHub.sequenceToDomain.selector, abi.encode(CHAIN_ID, _sealedBytes(100, 0)), 100_000, true);
         _send(DomainHub.sendL1Message.selector, abi.encode(CHAIN_ID, bob, _bytes(100, 0)), 300_000, true);
     }
 
@@ -117,6 +117,11 @@ contract InputGasTest is DomainTestBase {
         for (uint256 i = 0; i < length; i++) {
             out[i] = keccak256(abi.encode(seed, i / 32))[i % 32];
         }
+    }
+
+    /// @dev `_bytes` sealed to the domain's key 1, as every transaction and forwarded message is.
+    function _sealedBytes(uint256 length, uint256 seed) internal pure returns (bytes memory) {
+        return _sealed(_bytes(length, seed));
     }
 
     /// @dev One transaction from alice paying for `domainGas`, in a fresh L1 block if `newBlock`.
@@ -173,7 +178,7 @@ contract InputGasTest is DomainTestBase {
         uint256[] memory sizes = _transactionSizes();
         for (uint256 i = 0; i < sizes.length; i++) {
             _alignQueue();
-            bytes memory arguments = abi.encode(CHAIN_ID, _bytes(sizes[i], i + 1));
+            bytes memory arguments = abi.encode(CHAIN_ID, _sealedBytes(sizes[i], i + 1));
             _log(
                 "sequence/new-block",
                 sizes[i],
@@ -187,7 +192,7 @@ contract InputGasTest is DomainTestBase {
         _steadyState();
         uint256[] memory sizes = _transactionSizes();
         for (uint256 i = 0; i < sizes.length; i++) {
-            bytes memory arguments = abi.encode(CHAIN_ID, _bytes(sizes[i], i + 1));
+            bytes memory arguments = abi.encode(CHAIN_ID, _sealedBytes(sizes[i], i + 1));
             _log(
                 "sequence/same-block",
                 sizes[i],
@@ -198,10 +203,10 @@ contract InputGasTest is DomainTestBase {
 
     /// @dev Into ring words nothing has been written to yet.
     function test_gas_sequence_firstLap() public pagePriced {
-        _send(DomainHub.sequenceToDomain.selector, abi.encode(CHAIN_ID, _bytes(100, 0)), 100_000, true);
+        _send(DomainHub.sequenceToDomain.selector, abi.encode(CHAIN_ID, _sealedBytes(100, 0)), 100_000, true);
         uint256[] memory sizes = _transactionSizes();
         for (uint256 i = 0; i < sizes.length; i++) {
-            bytes memory arguments = abi.encode(CHAIN_ID, _bytes(sizes[i], i + 1));
+            bytes memory arguments = abi.encode(CHAIN_ID, _sealedBytes(sizes[i], i + 1));
             _log(
                 "sequence/first-lap",
                 sizes[i],
@@ -243,7 +248,7 @@ contract InputGasTest is DomainTestBase {
         uint256[] memory sizes = _messageSizes();
         for (uint256 i = 1; i < sizes.length; i++) {
             (MessageLib.DomainMessage memory forwarded, bytes32 anchor) =
-                _attestedSealedMessage(hub, SOURCE_CHAIN_ID, CHAIN_ID, i, _bytes(sizes[i], i + 1));
+                _attestedSealedMessage(hub, SOURCE_CHAIN_ID, CHAIN_ID, i, _sealedBytes(sizes[i], i + 1));
             bytes memory arguments = abi.encode(forwarded, anchor, new bytes32[](0));
             _log(
                 "forwarded/same-block",
@@ -281,7 +286,7 @@ contract InputGasTest is DomainTestBase {
         _attest(hub, CHAIN_ID, height, bytes32(uint256(1)), bytes32(0), _keys(KEY));
         for (uint256 i = 0; i < periods; i++) {
             vm.roll(height + i * CHECKPOINT_INTERVAL);
-            _send(DomainHub.sequenceToDomain.selector, abi.encode(CHAIN_ID, _bytes(110, i)), 100_000, true);
+            _send(DomainHub.sequenceToDomain.selector, abi.encode(CHAIN_ID, _sealedBytes(110, i)), 100_000, true);
         }
         target = height + uint64(periods == 0 ? 1 : periods) * CHECKPOINT_INTERVAL;
         vm.roll(uint256(target) + 1);
@@ -316,7 +321,7 @@ contract InputGasTest is DomainTestBase {
             _addresses(_keys(KEY, KEY_2)),
             2,
             feeRecipient,
-            _encryptionPubKey(votingChainId),
+            _encryptionKey(votingChainId),
             CHECKPOINT_INTERVAL,
             MAX_UNATTESTED_PERIODS
         );

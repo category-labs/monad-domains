@@ -31,7 +31,7 @@ contract DomainSpoke is IDomainSpoke {
     address public immutable HUB;
 
     // Storage layout: the domain RPC reads `policyOwners` (slot 2) and `logReaders` (slot 6),
-    // the encryption precompile reads `encryptionPubKeys` (slot 7) and the execution client
+    // the encryption precompile reads `_encryptionKeys` (slot 7) and the execution client
     // reads `allowlists` (slot 8) and `allowlistEnforced` (slot 9) directly from state, so these
     // declarations must not be reordered.
 
@@ -52,8 +52,10 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Accounts besides the policy owner that the domain RPC lets read every log of a
     /// contract.
     mapping(address target => mapping(address reader => bool allowed)) public logReaders;
-    /// @notice Encryption public key of each other domain, as the hub last sent it.
-    mapping(uint64 domainChainId => bytes32 encryptionPubKey) public encryptionPubKeys;
+    /// @dev Latest encryption key of each other domain the hub has sent. A key's first word
+    /// packs `aead(16) | kdf(16) | kem(16) | id(32)` from the high bits down; its second is the
+    /// public key in Solidity's `bytes` layout (the length word, the data from its hash on).
+    mapping(uint64 domainChainId => MessageLib.EncryptionKey key) internal _encryptionKeys;
     /// @notice Accounts on each allowlist, as the hub's updates left them.
     mapping(MessageLib.Allowlist list => mapping(address account => bool allowed)) public allowlists;
     /// @notice Whether each allowlist is enforced; one that is not admits every account.
@@ -156,6 +158,10 @@ contract DomainSpoke is IDomainSpoke {
         return !allowlistEnforced[list] || allowlists[list][account];
     }
 
+    function encryptionKeys(uint64 domainChainId) external view returns (MessageLib.EncryptionKey memory) {
+        return _encryptionKeys[domainChainId];
+    }
+
     // ---------------------------------------------------------------------
     // Delivery of L1 messages (protocol system transactions)
     // ---------------------------------------------------------------------
@@ -212,18 +218,23 @@ contract DomainSpoke is IDomainSpoke {
     // Hub messages to this spoke
     // ---------------------------------------------------------------------
 
-    /// @notice Stores an encryption public key or applies an allowlist update the hub sent.
-    /// Reached only through this spoke's own delivery of a message whose source is the L1 and
-    /// whose sender is the hub.
+    /// @notice Stores an encryption key or applies an allowlist update the hub sent. Reached
+    /// only through this spoke's own delivery of a message whose source is the L1 and whose
+    /// sender is the hub.
     function onDomainMessage(uint64 sourceChainId, address from, bytes calldata data) external {
         require(msg.sender == address(this), Unauthorized(msg.sender));
         require(sourceChainId == L1_CHAIN_ID && from == HUB, NotFromHub());
         if (MessageLib.isAllowlistUpdate(data)) {
             _updateAllowlist(MessageLib.decodeAllowlistUpdate(data));
         } else {
-            (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
-            encryptionPubKeys[domainChainId] = encryptionPubKey;
-            emit EncryptionPubKeySet(domainChainId, encryptionPubKey);
+            (uint64 domainChainId, MessageLib.EncryptionKey memory key) = MessageLib.decodeEncryptionKey(data);
+            // A failed delivery can be retried after a later key was stored, so an older key is
+            // rejected instead of replacing it. The hub never gives one id two keys, so
+            // storing the same key again changes nothing.
+            uint32 latestKeyId = _encryptionKeys[domainChainId].id;
+            require(key.id >= latestKeyId, StaleEncryptionKey(latestKeyId));
+            _encryptionKeys[domainChainId] = key;
+            emit EncryptionKeySet(domainChainId, key);
         }
     }
 
@@ -258,7 +269,7 @@ contract DomainSpoke is IDomainSpoke {
             bytes32 salt = IDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE).salt();
             return _recordDomainMessage(destinationChainId, msg.sender, to, data, salt);
         }
-        require(encryptionPubKeys[destinationChainId] != bytes32(0), NoEncryptionPubKey(destinationChainId));
+        require(_encryptionKeys[destinationChainId].id != 0, NoEncryptionKey(destinationChainId));
         // The sender travels inside the sealed plaintext, so the envelope names nobody. The
         // ciphertext already hides the content, so the envelope carries no salt.
         bytes memory plaintext = MessageLib.encodePlaintext(msg.sender, to, data);

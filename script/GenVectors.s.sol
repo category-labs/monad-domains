@@ -93,9 +93,22 @@ contract GenVectors is Script {
         console.log("keccak256(encodePlaintext(0x1000, 0x2000, 0x1234))");
         console.logBytes32(keccak256(MessageLib.encodePlaintext(address(0x1000), address(0x2000), hex"1234")));
 
-        // Payload of the hub's encryption public key message.
-        console.log("keccak256(encodeEncryptionPubKey(8888, keccak256('encryption public key')))");
-        console.logBytes32(keccak256(MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"))));
+        // Payload of the hub's encryption key message: key 1 of the X25519 suite.
+        console.log("keccak256(encodeEncryptionKey(8888, {1, 0x0020, 0x0001, 0x0001, keccak256('encryption public key')}))");
+        console.logBytes32(
+            keccak256(
+                MessageLib.encodeEncryptionKey(
+                    8888,
+                    MessageLib.EncryptionKey({
+                        id: 1,
+                        kem: 0x0020,
+                        kdf: 0x0001,
+                        aead: 0x0001,
+                        publicKey: abi.encodePacked(keccak256("encryption public key"))
+                    })
+                )
+            )
+        );
 
         // Payload and EIP-712 digest of an allowlist update.
         address[] memory added = new address[](2);

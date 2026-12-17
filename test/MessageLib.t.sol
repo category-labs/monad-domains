@@ -13,8 +13,8 @@ contract MessageLibTest is Test {
     bytes32 internal constant MESSAGE_VECTOR = 0x08548102bde9d5f0068f47810b25ee91564645862dab30a200368a75a2396bd1;
     bytes32 internal constant L1_BOUND_VECTOR = 0x27e8ad5e6f4d5b622aa0afc4b7577e94a258a1cdcd0f17182deda3c83b219fc7;
     bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x28d9d0284467e88ab730d203e1f2eb7d51d3768a19e0fce5b6cb63f501722092;
-    bytes32 internal constant ENCRYPTION_PUB_KEY_VECTOR =
-        0xcf2f0b0b81bc8ae68309ecf2788871d9aa7960d10c7be08381788e5b37e5a24a;
+    bytes32 internal constant ENCRYPTION_KEY_VECTOR =
+        0xb53650c112fdf1068d69822f0e5b443cb46cd1365221c843e18f045bfc33954b;
     bytes32 internal constant ALLOWLIST_UPDATE_VECTOR =
         0x2cfbc502c647e85003fa436125cd866c7330476b11b323015ebb928b173a47f4;
     bytes32 internal constant PLAINTEXT_VECTOR = 0x7a9c9eb956b730e4846f08c2553b355ef73f56830298acb60d4666b3b5f8b0ef;
@@ -64,13 +64,32 @@ contract MessageLibTest is Test {
         assertEq(data, hex"1234");
     }
 
-    function test_encryptionPubKeyPayload_matchesConformanceVector() public view {
-        bytes memory data = MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"));
-        assertEq(keccak256(data), ENCRYPTION_PUB_KEY_VECTOR);
-        (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
+    /// @dev The vector's key: key 1 of the X25519 suite, with `keccak256("encryption public key")`
+    /// as its public key.
+    function _vectorKey() internal pure returns (MessageLib.EncryptionKey memory) {
+        return MessageLib.EncryptionKey({
+            id: 1,
+            kem: 0x0020,
+            kdf: 0x0001,
+            aead: 0x0001,
+            publicKey: abi.encodePacked(keccak256("encryption public key"))
+        });
+    }
+
+    function test_encryptionKeyPayload_matchesConformanceVector() public view {
+        bytes memory data = MessageLib.encodeEncryptionKey(8888, _vectorKey());
+        assertEq(keccak256(data), ENCRYPTION_KEY_VECTOR);
+        (uint64 domainChainId, MessageLib.EncryptionKey memory key) = this.decodeEncryptionKey(data);
         assertEq(domainChainId, 8888);
-        assertEq(encryptionPubKey, keccak256("encryption public key"));
+        assertEq(abi.encode(key), abi.encode(_vectorKey()));
         assertFalse(this.isAllowlistUpdate(data));
+    }
+
+    function test_keyIdOf_readsTheFirstFourBytes() public pure {
+        assertEq(MessageLib.keyIdOf(hex"00000001c0ffee"), 1);
+        assertEq(MessageLib.keyIdOf(hex"ffffffff"), type(uint32).max);
+        assertEq(MessageLib.keyIdOf(hex"000001"), 0);
+        assertEq(MessageLib.keyIdOf(""), 0);
     }
 
     function test_allowlistUpdatePayload_matchesConformanceVector() public {
@@ -87,7 +106,7 @@ contract MessageLibTest is Test {
         assertEq(keccak256(data), ALLOWLIST_UPDATE_VECTOR);
         assertTrue(this.isAllowlistUpdate(data));
         vm.expectRevert();
-        this.decodeEncryptionPubKey(data);
+        this.decodeEncryptionKey(data);
 
         MessageLib.AllowlistUpdate memory update = this.decodeAllowlistUpdate(data);
         assertEq(update.nonce, 3);
@@ -113,7 +132,11 @@ contract MessageLibTest is Test {
         return MessageLib.decodeAllowlistUpdate(data);
     }
 
-    function decodeEncryptionPubKey(bytes calldata data) external pure returns (uint64, bytes32) {
-        return MessageLib.decodeEncryptionPubKey(data);
+    function decodeEncryptionKey(bytes calldata data)
+        external
+        pure
+        returns (uint64, MessageLib.EncryptionKey memory)
+    {
+        return MessageLib.decodeEncryptionKey(data);
     }
 }
