@@ -22,7 +22,11 @@ import {
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { signDomainAccessToken } from "../src/chain.js";
+import {
+  DOMAIN_ACCESS_TOKEN_MAX_VALIDITY_SECONDS,
+  domainAccessTokenSource,
+  signDomainAccessToken,
+} from "../src/chain.js";
 import { decryptTransaction, generateEncryptionKeyPair } from "../src/encryption.js";
 import {
   estimateDomainGas,
@@ -127,21 +131,49 @@ function sequencedCall(calls: Call[]) {
   return { request, domainChainId, rlpTx };
 }
 
-test("an access token is the account's EIP-712 signature over the domain chain id", async () => {
-  const token = await signDomainAccessToken({ account, domainChainId: DOMAIN });
-  // What the function returned when it took the private key itself.
+test("an access token is the account's EIP-712 signature over the domain chain id and its validity", async () => {
+  const issuedAt = 1_700_000_000n;
+  const expiresAt = issuedAt + 86_400n;
+  const token = await signDomainAccessToken({ account, domainChainId: DOMAIN, issuedAt, expiresAt });
+  // The signature `cast wallet sign --data` makes of the same typed data.
   assert.equal(
     token,
-    "2251799813685249.0x1bbade54bd17ff7e659a248713fe6decb2fc5e1933e7b64456199748db4f77f421c4f417de5cf029ec912a4e2fac7c18dc570026e88b6eec5236963d653165c51b",
+    "2251799813685249.1700000000.1700086400.0x613b8e86698a6f9cd6e5fb1f2d9b2d3bacafcdd766bb00a3a1a7666c59b3012d20c095fc1572d8d5001e79647a298786dab1fff404df0a07e77fb2c8cd34776e1b",
   );
   const signer = await recoverTypedDataAddress({
     domain: { name: "Monad Domain RPC", version: "1", chainId: Number(DOMAIN) },
-    types: { DomainAccessToken: [{ name: "chainId", type: "uint64" }] },
+    types: {
+      DomainAccessToken: [
+        { name: "chainId", type: "uint64" },
+        { name: "issuedAt", type: "uint64" },
+        { name: "expiresAt", type: "uint64" },
+      ],
+    },
     primaryType: "DomainAccessToken",
-    message: { chainId: DOMAIN },
-    signature: token.slice(token.indexOf(".") + 1) as Hex,
+    message: { chainId: DOMAIN, issuedAt, expiresAt },
+    signature: token.slice(token.lastIndexOf(".") + 1) as Hex,
   });
   assert.equal(signer, account.address);
+});
+
+test("an access token is valid for 30 days from a minute ago unless told otherwise", async () => {
+  const before = Math.floor(Date.now() / 1000);
+  const [chainId, issuedAt, expiresAt] = (await signDomainAccessToken({ account, domainChainId: DOMAIN })).split(".");
+  assert.equal(chainId, DOMAIN.toString());
+  assert.ok(Number(issuedAt) >= before - 60 && Number(issuedAt) <= Math.floor(Date.now() / 1000) - 60);
+  assert.equal(Number(expiresAt) - Number(issuedAt), 30 * 24 * 60 * 60);
+});
+
+test("a token source signs one token until it is about to expire", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+  const source = domainAccessTokenSource(account, DOMAIN);
+  const first = await source();
+  t.mock.timers.tick((DOMAIN_ACCESS_TOKEN_MAX_VALIDITY_SECONDS - 400) * 1000);
+  assert.equal(await source(), first);
+  t.mock.timers.tick(100_000);
+  const second = await source();
+  assert.notEqual(second, first);
+  assert.equal(second.split(".")[1], String(1_700_000_000 + DOMAIN_ACCESS_TOKEN_MAX_VALIDITY_SECONDS - 300 - 60));
 });
 
 test("a gas estimate is one eth_estimateGas call to the domain's RPC", async () => {

@@ -50,6 +50,7 @@ import { createPublicClient, erc20Abi } from "viem";
 import { domainTransport, signDomainAccessToken, writeDomainContract } from "@domain-bridging/prover";
 
 // The domain RPC serves an account its own nonce and gas estimates, to a token the account signed.
+// A token is valid for 30 days unless `expiresAt` says otherwise: the longest the RPC accepts.
 const token = await signDomainAccessToken({ account, domainChainId });
 const domain = createPublicClient({ transport: domainTransport(DOMAIN_RPC_URL, token) });
 
@@ -128,9 +129,10 @@ there (`domainBlockAt`), and the domain's RPC (`DOMAIN_RPC_URL`, an RPC serving 
 client's db) serves that block's hash and state (`getDomainHeader`). A pass fails, and
 is simply repeated, while the domain client has not executed that block yet.
 
-The domain's RPC answers no request without an access token, and serves blocks and the spoke's
+The domain's RPC serves only chain metadata without an access token, and blocks and the spoke's
 logs to the domain's operators only. `DOMAIN_RPC_KEY` is the key of one: the tools sign
-the token with it (`signDomainAccessToken`; `npm run access-token` prints one).
+the token with it, and a new one before it expires (`domainAccessTokenSource`; `npm run
+access-token` prints one).
 
 ## Relaying
 
