@@ -257,16 +257,14 @@ validators run.
 
 ## Trying a deployed domain
 
-Domain `403359` on Monad testnet can be used without running anything. Any account may send
-it transactions and deploy contracts on it.
+Two domains are registered on the Monad testnet hub. Their RPC URLs are not published yet.
 
-| | |
-|---|---|
-| Domain chain id | `403359` |
-| Domain RPC | `https://domains.devnet101.com/domains/403359/ef155c146b115cade380b8432842a6d1613d08cac859e58fab1112d71b5e02e8` |
-| L1 RPC | `https://testnet-rpc.monad.xyz` |
-| L1Bridge, on the L1 | `0xF743c1C517ca3bD4588e821960D4fAa4c99d8b74` |
-| DomainBridge, on the domain | `0xbd9690c9218cc05b82f0dfd44268dd594cc98fd4` |
+| | | |
+|---|---|---|
+| Domain chain id | `2257886470480705` | `2306448804619248` |
+| L1Bridge, on the L1 | `0x08B46FA7C0c23eE2E29e9d08b92813D3283C0Ac3` | `0x95F2BBC897370044Bfe6E46644432f1373E49060` |
+| DomainBridge, on the domain | `0x74eE444D0957B8A9058b64cf0d223B8F9c6D6f43` | `0x74eE444D0957B8A9058b64cf0d223B8F9c6D6f43` |
+| Token policy, on the domain | `0x89BB7CeF2EC114ebcff7faa1d1Aae1bf8b16dC81` | `0x89BB7CeF2EC114ebcff7faa1d1Aae1bf8b16dC81` |
 
 ## Deployments
 
@@ -275,13 +273,14 @@ it transactions and deploy contracts on it.
 | | |
 |---|---|
 | L1 chain id | `10143` (`--chain monad_testnet`) |
-| DomainHub | `0xbd9690c9218cc05b82f0dfd44268dd594cc98fd4` |
-| Hub owner, who may upgrade it | `0xF918BF9eCd48a40e7b088a4b718966092B3b4253` |
+| DomainHub | `0x74eE444D0957B8A9058b64cf0d223B8F9c6D6f43` |
+| DomainHub implementation | `0x89BB7CeF2EC114ebcff7faa1d1Aae1bf8b16dC81` |
+| Hub owner, who may upgrade it | `0xBfa09e90FEfB59BDe8041c415bd0FF712Ea8c72b` |
 | DomainSpoke, on every domain | `0x000000000000000000446f6d61696E53706f6B65` |
-| Contracts and tools | [`monad-domains`, branch `domains-testnet`](https://github.com/category-labs/monad-domains/tree/domains-testnet) (`6224cbc`) |
-| Domain client | [`monad`, branch `domains-testnet`](https://github.com/category-labs/monad/tree/domains-testnet) (`f5b6ce4f8`) |
-| Domain RPC | [`monad-bft`, branch `domains-testnet`](https://github.com/category-labs/monad-bft/tree/domains-testnet) (`31cb8949f`) |
-| Docker images | `categoryxyz/monad-domain-execution:0.1.0`, `categoryxyz/monad-domain-rpc:0.1.0` |
+| Contracts and tools | [`monad-domains`, branch `domains-testnet-2`](https://github.com/category-labs/monad-domains/tree/domains-testnet-2) (`7f6726b`) |
+| Domain client | [`monad`, branch `domains-testnet-2`](https://github.com/category-labs/monad/tree/domains-testnet-2) (`f2369143a`) |
+| Domain RPC | [`monad-services`, branch `domains-testnet-2`](https://github.com/category-labs/monad-services/tree/domains-testnet-2) (`b771f84`) |
+| Docker images | Not published for these versions |
 
 ### Monad mainnet
 
