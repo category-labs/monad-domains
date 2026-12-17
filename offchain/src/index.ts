@@ -27,6 +27,8 @@ export {
   domainTransportFor,
   fetchL1Chain,
   signDomainAccessToken,
+  domainAccessTokenSource,
+  DOMAIN_ACCESS_TOKEN_MAX_VALIDITY_SECONDS,
 } from "./chain.js";
 export {
   EncryptionError,
