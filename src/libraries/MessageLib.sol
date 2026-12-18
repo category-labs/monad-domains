@@ -9,7 +9,8 @@ library MessageLib {
     /// The destination selects L1 execution or domain forwarding, and with it the envelope's shape.
     /// Bound for the L1, `from`, `to` and `data` are the sender, target and payload of the callback.
     /// Bound for another domain, `from`, `to` and `salt` are zero and `data` is
-    /// `encodePlaintext(from, to, data)` sealed to that domain's encryption public key.
+    /// `encodePlaintext(from, to, data)` sealed to one of that domain's encryption keys, whose
+    /// id leads it (`keyIdOf`).
     struct DomainMessage {
         uint64 sourceChainId;
         uint64 destinationChainId;
@@ -99,7 +100,7 @@ library MessageLib {
     }
 
     /// @notice First word of the hub's allowlist update message to a spoke. Above every chain id,
-    /// so the payload cannot be read as an encryption public key message, which starts with one.
+    /// so the payload cannot be read as an encryption key message, which starts with one.
     uint256 internal constant ALLOWLIST_UPDATE_TAG = 1 << 64;
 
     /// @notice The allowlists a domain's validators maintain on its spoke: the accounts whose
@@ -124,23 +125,46 @@ library MessageLib {
         address[] removed;
     }
 
-    /// @notice Encodes the payload of the hub's encryption public key message to a spoke: the
-    /// domain a key belongs to and the key.
-    function encodeEncryptionPubKey(uint64 domainChainId, bytes32 encryptionPubKey)
+    /// @notice An encryption public key of a domain, with the HPKE suite (RFC 9180) it is used
+    /// with. The hub numbers each domain's keys from 1, and a ciphertext names its key by id.
+    struct EncryptionKey {
+        /// @dev HPKE KEM, KDF and AEAD identifiers, from the RFC 9180 registries.
+        uint16 kem;
+        uint16 kdf;
+        uint16 aead;
+        /// @dev The public key, serialized as its KEM specifies (`SerializePublicKey`).
+        bytes publicKey;
+    }
+
+    /// @notice Bytes of the key id that leads every ciphertext sealed to a domain.
+    uint256 internal constant KEY_ID_LENGTH = 4;
+
+    /// @notice Id of the key `ciphertext` names: its first four bytes, or zero, which no key
+    /// has, if it is shorter.
+    function keyIdOf(bytes memory ciphertext) internal pure returns (uint32 keyId) {
+        if (ciphertext.length < KEY_ID_LENGTH) return 0;
+        assembly ("memory-safe") {
+            keyId := shr(224, mload(add(ciphertext, 32)))
+        }
+    }
+
+    /// @notice Encodes the payload of the hub's encryption key message to a spoke: the domain a
+    /// key belongs to, the key's id and the key.
+    function encodeEncryptionKey(uint64 domainChainId, uint32 keyId, EncryptionKey memory key)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encode(domainChainId, encryptionPubKey);
+        return abi.encode(domainChainId, keyId, key);
     }
 
-    /// @notice Decodes a payload produced by `encodeEncryptionPubKey`.
-    function decodeEncryptionPubKey(bytes memory data)
+    /// @notice Decodes a payload produced by `encodeEncryptionKey`.
+    function decodeEncryptionKey(bytes calldata data)
         internal
         pure
-        returns (uint64 domainChainId, bytes32 encryptionPubKey)
+        returns (uint64 domainChainId, uint32 keyId, EncryptionKey memory key)
     {
-        (domainChainId, encryptionPubKey) = abi.decode(data, (uint64, bytes32));
+        (domainChainId, keyId, key) = abi.decode(data, (uint64, uint32, EncryptionKey));
     }
 
     /// @notice Encodes the payload of the hub's allowlist update message to a spoke.
