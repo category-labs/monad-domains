@@ -49,9 +49,7 @@ contract DomainMessagingTest is DomainTestBase {
         return _addresses(_keys(K1, K2, K3));
     }
 
-    function _register(bytes32 salt, address recipient, MessageLib.EncryptionKey memory key, uint64 interval)
-        internal
-    {
+    function _register(bytes32 salt, address recipient, MessageLib.EncryptionKey memory key, uint64 interval) internal {
         hub.registerDomain(salt, _validators(), 2, recipient, key, interval, MAX_UNATTESTED_PERIODS);
     }
 
@@ -82,9 +80,8 @@ contract DomainMessagingTest is DomainTestBase {
     function test_register_sameSaltFromAnotherCreator() public {
         uint64 predicted = hub.deriveChainId(stranger, "primary");
         vm.prank(stranger);
-        uint64 registered = hub.registerDomain(
-            "primary", _validators(), 2, feeRecipient, _key(), 1, MAX_UNATTESTED_PERIODS
-        );
+        uint64 registered =
+            hub.registerDomain("primary", _validators(), 2, feeRecipient, _key(), 1, MAX_UNATTESTED_PERIODS);
         assertEq(registered, predicted);
         assertTrue(hub.isDomainRegistered(registered));
         assertTrue(registered != CHAIN_ID);

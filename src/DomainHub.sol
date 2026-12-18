@@ -261,8 +261,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     /// @dev Reverts unless `keyId` is one of the domain's keys, given its queue's config word.
     function _requireKnownKey(uint64 domainChainId, uint256 config, uint32 keyId) internal pure {
         require(
-            keyId != 0 && keyId <= InputQueue.latestEncryptionKeyId(config),
-            UnknownEncryptionKey(domainChainId, keyId)
+            keyId != 0 && keyId <= InputQueue.latestEncryptionKeyId(config), UnknownEncryptionKey(domainChainId, keyId)
         );
     }
 
@@ -412,9 +411,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     function sequenceToDomain(uint64 domainChainId, bytes calldata rlpTx) external payable {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
-        _requireKnownKey(
-            domainChainId, config, rlpTx.length < MessageLib.KEY_ID_LENGTH ? 0 : uint32(bytes4(rlpTx[:4]))
-        );
+        _requireKnownKey(domainChainId, config, rlpTx.length < MessageLib.KEY_ID_LENGTH ? 0 : uint32(bytes4(rlpTx[:4])));
         uint256 minFee = minSequencingFee(rlpTx.length);
         require(msg.value >= minFee, SequencingFeeTooLow(minFee));
         _recordInput(queue, config, InputQueue.loadState(queue), InputQueue.TRANSACTION, msg.value, rlpTx);

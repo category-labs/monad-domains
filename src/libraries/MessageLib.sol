@@ -152,11 +152,7 @@ library MessageLib {
 
     /// @notice Encodes the payload of the hub's encryption key message to a spoke: the domain a
     /// key belongs to and the key.
-    function encodeEncryptionKey(uint64 domainChainId, EncryptionKey memory key)
-        internal
-        pure
-        returns (bytes memory)
-    {
+    function encodeEncryptionKey(uint64 domainChainId, EncryptionKey memory key) internal pure returns (bytes memory) {
         return abi.encode(domainChainId, key);
     }
 

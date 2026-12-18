@@ -132,11 +132,7 @@ contract MessageLibTest is Test {
         return MessageLib.decodeAllowlistUpdate(data);
     }
 
-    function decodeEncryptionKey(bytes calldata data)
-        external
-        pure
-        returns (uint64, MessageLib.EncryptionKey memory)
-    {
+    function decodeEncryptionKey(bytes calldata data) external pure returns (uint64, MessageLib.EncryptionKey memory) {
         return MessageLib.decodeEncryptionKey(data);
     }
 }

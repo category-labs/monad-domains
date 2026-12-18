@@ -257,10 +257,7 @@ interface IDomainHub {
     function latestEncryptionKeys(uint64 domainChainId) external view returns (MessageLib.EncryptionKey memory);
     /// @notice The domain's encryption key `keyId`; all zero if it has none by that id. The
     /// hub accepts ciphertexts sealed to any of a domain's keys.
-    function encryptionKeys(uint64 domainChainId, uint32 keyId)
-        external
-        view
-        returns (MessageLib.EncryptionKey memory);
+    function encryptionKeys(uint64 domainChainId, uint32 keyId) external view returns (MessageLib.EncryptionKey memory);
 
     // --- State attestation ---
 

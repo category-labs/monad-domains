@@ -132,12 +132,10 @@ library InputQueue {
         return load(queue, CONFIG);
     }
 
-    function storeConfig(
-        uint256 queue,
-        uint64 checkpointInterval,
-        uint8 maxUnattestedPeriods,
-        uint32 latestKeyId
-    ) internal returns (uint256 config) {
+    function storeConfig(uint256 queue, uint64 checkpointInterval, uint8 maxUnattestedPeriods, uint32 latestKeyId)
+        internal
+        returns (uint256 config)
+    {
         config = (uint256(latestKeyId) << 72) | (uint256(maxUnattestedPeriods) << 64) | checkpointInterval;
         store(queue, CONFIG, config);
     }

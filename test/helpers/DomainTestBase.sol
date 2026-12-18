@@ -297,10 +297,7 @@ abstract contract DomainTestBase is Test {
             data: ciphertext
         });
         anchor = MessageLib.hashDomainMessage(message, block.chainid, address(hub));
-        stdstore.target(address(hub))
-            .sig(hub.domainAnchors.selector)
-            .with_key(uint256(sourceChainId))
-            .with_key(anchor)
+        stdstore.target(address(hub)).sig(hub.domainAnchors.selector).with_key(uint256(sourceChainId)).with_key(anchor)
             .checked_write(true);
     }
 
@@ -327,7 +324,8 @@ abstract contract DomainTestBase is Test {
         uint256 sourceNonce,
         MessageLib.EncryptionKey memory key
     ) internal pure returns (bool opened, address from, address to, bytes memory data) {
-        MockDomainEncryption.Opened memory o = MockDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE).openMessage(ciphertext);
+        MockDomainEncryption.Opened memory o =
+            MockDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE).openMessage(ciphertext);
         opened = o.sourceChainId == sourceChainId && o.destinationChainId == destinationChainId
             && o.sequenceNumber == sourceNonce && o.keyId == key.id && o.kem == key.kem && o.kdf == key.kdf
             && o.aead == key.aead && o.publicKeyHash == keccak256(key.publicKey);
