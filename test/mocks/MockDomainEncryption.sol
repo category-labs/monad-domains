@@ -46,8 +46,8 @@ contract MockDomainEncryption is IDomainEncryption {
         external
         returns (bytes memory ciphertext)
     {
-        MessageLib.EncryptionKey memory key = loadKey(msg.sender, destinationChainId);
-        require(key.id != 0, "MockDomainEncryption: unknown encryption key");
+        (uint32 keyId, MessageLib.EncryptionKey memory key) = loadKey(msg.sender, destinationChainId);
+        require(keyId != 0, "MockDomainEncryption: unknown encryption key");
         seals++;
         Binding memory binding = Binding({
             sealer: msg.sender,
@@ -59,15 +59,19 @@ contract MockDomainEncryption is IDomainEncryption {
             aead: key.aead,
             publicKeyHash: keccak256(key.publicKey)
         });
-        return abi.encodePacked(key.id, abi.encode(binding, plaintext));
+        return abi.encodePacked(keyId, abi.encode(binding, plaintext));
     }
 
     /// @dev Decodes `spoke`'s key for `domainChainId` from raw storage the way the client must:
     /// the packed id and suite word, then the public key in Solidity's `bytes` layout.
-    function loadKey(address spoke, uint64 domainChainId) public view returns (MessageLib.EncryptionKey memory key) {
+    function loadKey(address spoke, uint64 domainChainId)
+        public
+        view
+        returns (uint32 keyId, MessageLib.EncryptionKey memory key)
+    {
         uint256 base = uint256(keccak256(abi.encode(uint256(domainChainId), ENCRYPTION_KEYS_SLOT)));
         uint256 head = uint256(VM.load(spoke, bytes32(base)));
-        key.id = uint32(head);
+        keyId = uint32(head);
         key.kem = uint16(head >> 32);
         key.kdf = uint16(head >> 48);
         key.aead = uint16(head >> 64);

@@ -16,7 +16,7 @@ interface IDomainHub {
 
     /// @notice A key domain transactions and messages from other domains may be encrypted to,
     /// from now on.
-    event EncryptionKeyRegistered(uint64 indexed domainChainId, MessageLib.EncryptionKey key);
+    event EncryptionKeyRegistered(uint64 indexed domainChainId, uint32 indexed keyId, MessageLib.EncryptionKey key);
 
     /// @notice A domain's collected fees were paid to its fee recipient.
     event FeesWithdrawn(uint64 indexed domainChainId, address indexed recipient, uint256 amount);
@@ -111,8 +111,6 @@ interface IDomainHub {
     error InvalidEncryptionPubKey();
     /// @notice The hub takes no keys for this HPKE suite.
     error UnsupportedEncryptionSuite(uint16 kem, uint16 kdf, uint16 aead);
-    /// @notice A new encryption key must carry `expected`, the next id of the domain's keys.
-    error InvalidEncryptionKeyId(uint32 expected);
     /// @notice A ciphertext sealed to `domainChainId` names `keyId`, which is none of its keys
     /// (zero if the ciphertext is shorter than a key id).
     error UnknownEncryptionKey(uint64 domainChainId, uint32 keyId);
@@ -225,12 +223,12 @@ interface IDomainHub {
 
     /// @notice Registers and returns the chain ID derived from the caller and `salt`, with the quorum of
     /// validator signatures required to advance the state, the recipient of sequencing fees,
-    /// the domain's first encryption key (id 1), the checkpoint interval attested block numbers
-    /// must be multiples of, and how many checkpoint periods may be unattested before the
-    /// domain stops accepting inputs. MUST reject the L1 chain id, an already registered chain
-    /// id, a zero quorum, a quorum exceeding the validator count or not above half of it (any
-    /// two quorums MUST share a validator), zero or duplicate validators, a zero fee recipient,
-    /// a zero interval, a period limit outside 1 to 50, and an encryption key whose id is not 1,
+    /// the domain's first encryption key, which gets id 1, the checkpoint interval attested
+    /// block numbers must be multiples of, and how many checkpoint periods may be unattested
+    /// before the domain stops accepting inputs. MUST reject the L1 chain id, an already
+    /// registered chain id, a zero quorum, a quorum exceeding the validator count or not above
+    /// half of it (any two quorums MUST share a validator), zero or duplicate validators, a zero
+    /// fee recipient, a zero interval, a period limit outside 1 to 50, and an encryption key
     /// whose suite the hub takes no keys for, whose public key does not have the suite's length
     /// or which is an all-zero X25519 key.
     function registerDomain(
@@ -252,9 +250,12 @@ interface IDomainHub {
     /// @notice Length of a public key of the HPKE suite (`kem`, `kdf`, `aead`), or zero if the
     /// hub takes no keys for that suite.
     function encryptionPubKeyLength(uint16 kem, uint16 kdf, uint16 aead) external pure returns (uint256);
-    /// @notice The domain's latest encryption key, the one senders encrypt to; all zero for an
-    /// unregistered domain.
-    function latestEncryptionKeys(uint64 domainChainId) external view returns (MessageLib.EncryptionKey memory);
+    /// @notice The domain's latest encryption key, the one senders encrypt to, and its id; all
+    /// zero for an unregistered domain.
+    function latestEncryptionKeys(uint64 domainChainId)
+        external
+        view
+        returns (uint32 keyId, MessageLib.EncryptionKey memory key);
     /// @notice The domain's encryption key `keyId`; all zero if it has none by that id. The
     /// hub accepts ciphertexts sealed to any of a domain's keys.
     function encryptionKeys(uint64 domainChainId, uint32 keyId) external view returns (MessageLib.EncryptionKey memory);
@@ -364,7 +365,7 @@ interface IDomainHub {
 
     /// @notice Sends `keyChainId`'s latest encryption key to the spoke of `domainChainId`, at
     /// `DOMAIN_SPOKE`, as an L1 message from the hub itself, carrying
-    /// `MessageLib.encodeEncryptionKey(keyChainId, key)`. Anyone may call it; `msg.value` is the
+    /// `MessageLib.encodeEncryptionKey(keyChainId, keyId, key)`. Anyone may call it; `msg.value` is the
     /// delivery fee, at least `minEncryptionKeyFee` of the payload and key lengths. The spoke
     /// accepts the key only from a delivery whose source is the L1 and whose sender is the hub.
     /// MUST reject an unregistered `domainChainId` or `keyChainId`.
@@ -442,7 +443,7 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     event DomainMessageRecorded(bytes32 indexed messageId, bytes message);
 
     /// @notice An encryption key of another domain was stored, from a hub message.
-    event EncryptionKeySet(uint64 indexed domainChainId, MessageLib.EncryptionKey key);
+    event EncryptionKeySet(uint64 indexed domainChainId, uint32 indexed keyId, MessageLib.EncryptionKey key);
 
     /// @notice Emitted for every protocol-delivered L1 -> domain message. `success` is the
     /// outcome of the target call; a failed delivery is retryable via `retryL1Message`.
@@ -499,7 +500,10 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     /// and whose sender is the hub (`sendEncryptionKey` on the hub); any other caller or origin
     /// is rejected, and so is a key older than the one held. The encryption precompile reads
     /// this mapping to seal messages to `domainChainId`.
-    function encryptionKeys(uint64 domainChainId) external view returns (MessageLib.EncryptionKey memory);
+    function encryptionKeys(uint64 domainChainId)
+        external
+        view
+        returns (uint32 keyId, MessageLib.EncryptionKey memory key);
 
     // --- Delivery of L1 messages (protocol system transactions) ---
 

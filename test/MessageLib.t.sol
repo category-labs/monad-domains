@@ -14,7 +14,7 @@ contract MessageLibTest is Test {
     bytes32 internal constant L1_BOUND_VECTOR = 0x27e8ad5e6f4d5b622aa0afc4b7577e94a258a1cdcd0f17182deda3c83b219fc7;
     bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x28d9d0284467e88ab730d203e1f2eb7d51d3768a19e0fce5b6cb63f501722092;
     bytes32 internal constant ENCRYPTION_KEY_VECTOR =
-        0xb53650c112fdf1068d69822f0e5b443cb46cd1365221c843e18f045bfc33954b;
+        0x2a73bac922c20269d5867d8fbcd45d41f02bd926b013c922fb511108b43ecfde;
     bytes32 internal constant ALLOWLIST_UPDATE_VECTOR =
         0x2cfbc502c647e85003fa436125cd866c7330476b11b323015ebb928b173a47f4;
     bytes32 internal constant PLAINTEXT_VECTOR = 0x7a9c9eb956b730e4846f08c2553b355ef73f56830298acb60d4666b3b5f8b0ef;
@@ -68,19 +68,16 @@ contract MessageLibTest is Test {
     /// as its public key.
     function _vectorKey() internal pure returns (MessageLib.EncryptionKey memory) {
         return MessageLib.EncryptionKey({
-            id: 1,
-            kem: 0x0020,
-            kdf: 0x0001,
-            aead: 0x0001,
-            publicKey: abi.encodePacked(keccak256("encryption public key"))
+            kem: 0x0020, kdf: 0x0001, aead: 0x0001, publicKey: abi.encodePacked(keccak256("encryption public key"))
         });
     }
 
     function test_encryptionKeyPayload_matchesConformanceVector() public view {
-        bytes memory data = MessageLib.encodeEncryptionKey(8888, _vectorKey());
+        bytes memory data = MessageLib.encodeEncryptionKey(8888, 1, _vectorKey());
         assertEq(keccak256(data), ENCRYPTION_KEY_VECTOR);
-        (uint64 domainChainId, MessageLib.EncryptionKey memory key) = this.decodeEncryptionKey(data);
+        (uint64 domainChainId, uint32 keyId, MessageLib.EncryptionKey memory key) = this.decodeEncryptionKey(data);
         assertEq(domainChainId, 8888);
+        assertEq(keyId, 1);
         assertEq(abi.encode(key), abi.encode(_vectorKey()));
         assertFalse(this.isAllowlistUpdate(data));
     }
@@ -132,7 +129,11 @@ contract MessageLibTest is Test {
         return MessageLib.decodeAllowlistUpdate(data);
     }
 
-    function decodeEncryptionKey(bytes calldata data) external pure returns (uint64, MessageLib.EncryptionKey memory) {
+    function decodeEncryptionKey(bytes calldata data)
+        external
+        pure
+        returns (uint64, uint32, MessageLib.EncryptionKey memory)
+    {
         return MessageLib.decodeEncryptionKey(data);
     }
 }

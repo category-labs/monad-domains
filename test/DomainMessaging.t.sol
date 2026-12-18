@@ -58,6 +58,20 @@ contract DomainMessagingTest is DomainTestBase {
         return _x25519Key(ENCRYPTION_PUB_KEY);
     }
 
+    /// @dev Asserts that the hub's latest key of `domainChainId` is `key`, under id `keyId`.
+    function _assertLatestKey(uint64 domainChainId, uint32 keyId, MessageLib.EncryptionKey memory key) internal view {
+        (uint32 latestId, MessageLib.EncryptionKey memory latest) = hub.latestEncryptionKeys(domainChainId);
+        assertEq(latestId, keyId);
+        assertEq(abi.encode(latest), abi.encode(key));
+    }
+
+    /// @dev Asserts that the spoke holds `key` for `domainChainId`, under id `keyId`.
+    function _assertHeldKey(uint64 domainChainId, uint32 keyId, MessageLib.EncryptionKey memory key) internal view {
+        (uint32 heldId, MessageLib.EncryptionKey memory held) = spoke.encryptionKeys(domainChainId);
+        assertEq(heldId, keyId);
+        assertEq(abi.encode(held), abi.encode(key));
+    }
+
     // ---------------------------------------------------------------------
     // Registration
     // ---------------------------------------------------------------------
@@ -169,7 +183,7 @@ contract DomainMessagingTest is DomainTestBase {
         _register("fee", feeRecipient, key, 1);
     }
 
-    function test_register_rejectsUnsupportedSuitesAndKeyIds() public {
+    function test_register_rejectsUnsupportedSuites() public {
         MessageLib.EncryptionKey memory key = _key();
         key.kem = 0x0021; // DHKEM(X448, HKDF-SHA512)
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.UnsupportedEncryptionSuite.selector, 0x0021, 1, 1));
@@ -184,22 +198,14 @@ contract DomainMessagingTest is DomainTestBase {
         key.aead = 0x0003; // ChaCha20Poly1305
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.UnsupportedEncryptionSuite.selector, 0x0020, 1, 3));
         _register("fee", feeRecipient, key, 1);
-
-        key = _key();
-        key.id = 0;
-        vm.expectRevert(abi.encodeWithSelector(IDomainHub.InvalidEncryptionKeyId.selector, 1));
-        _register("fee", feeRecipient, key, 1);
-        key.id = 2;
-        vm.expectRevert(abi.encodeWithSelector(IDomainHub.InvalidEncryptionKeyId.selector, 1));
-        _register("fee", feeRecipient, key, 1);
     }
 
     function test_register_storesConfig() public {
         uint64 strangerChainId = hub.deriveChainId(stranger, "fee");
         vm.expectEmit(true, true, false, true, address(hub));
         emit IDomainHub.DomainRegistered(strangerChainId, feeRecipient, 25);
-        vm.expectEmit(true, false, false, true, address(hub));
-        emit IDomainHub.EncryptionKeyRegistered(strangerChainId, _key());
+        vm.expectEmit(true, true, false, true, address(hub));
+        emit IDomainHub.EncryptionKeyRegistered(strangerChainId, 1, _key());
         vm.prank(stranger); // registration is permissionless; the caller gets no role
         _register("fee", feeRecipient, _key(), 25);
 
@@ -209,27 +215,27 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(hub.checkpointIntervals(strangerChainId), 25);
         assertEq(hub.maxUnattestedPeriods(strangerChainId), MAX_UNATTESTED_PERIODS);
         assertEq(hub.quorums(strangerChainId), 2);
-        assertEq(abi.encode(hub.latestEncryptionKeys(strangerChainId)), abi.encode(_key()));
+        _assertLatestKey(strangerChainId, 1, _key());
         assertEq(hub.getValidators(strangerChainId), _validators());
     }
 
     function test_register_publishesEncryptionKey() public {
-        vm.expectEmit(true, false, false, true, address(hub));
-        emit IDomainHub.EncryptionKeyRegistered(feeChainId, _key());
+        vm.expectEmit(true, true, false, true, address(hub));
+        emit IDomainHub.EncryptionKeyRegistered(feeChainId, 1, _key());
         _register("fee", feeRecipient, _key(), 1);
 
         // Senders read the latest key from the hub to encrypt domain transactions to it, and
         // a key by its id to open what was sealed to it.
-        assertEq(abi.encode(hub.latestEncryptionKeys(feeChainId)), abi.encode(_key()));
+        _assertLatestKey(feeChainId, 1, _key());
         assertEq(abi.encode(hub.encryptionKeys(feeChainId, 1)), abi.encode(_key()));
-        assertEq(hub.encryptionKeys(feeChainId, 2).id, 0);
+        assertEq(hub.encryptionKeys(feeChainId, 2).publicKey.length, 0);
         assertEq(hub.encryptionPubKeyLength(0x0020, 1, 1), ENCRYPTION_PUB_KEY.length);
     }
 
     function test_register_takesAnMlKemKey() public {
         MessageLib.EncryptionKey memory key = _mlKemKey("ml-kem");
         _register("fee", feeRecipient, key, 1);
-        assertEq(abi.encode(hub.latestEncryptionKeys(feeChainId)), abi.encode(key));
+        _assertLatestKey(feeChainId, 1, key);
         assertEq(hub.encryptionPubKeyLength(0x0041, 1, 1), 1184);
     }
 
@@ -376,7 +382,8 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_sendEncryptionKey_recordsAHubMessageToTheSpoke() public {
         _registerDomain(hub, "other", K1);
-        bytes memory data = MessageLib.encodeEncryptionKey(otherChainId, hub.latestEncryptionKeys(otherChainId));
+        (uint32 keyId, MessageLib.EncryptionKey memory key) = hub.latestEncryptionKeys(otherChainId);
+        bytes memory data = MessageLib.encodeEncryptionKey(otherChainId, keyId, key);
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: uint64(block.chainid),
             destinationChainId: CHAIN_ID,
@@ -410,10 +417,10 @@ contract DomainMessagingTest is DomainTestBase {
         hub.sendEncryptionKey{value: DELIVERY_FEE}(9999, otherChainId);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
         hub.sendEncryptionKey{value: DELIVERY_FEE}(CHAIN_ID, 9999); // not registered
-        MessageLib.EncryptionKey memory key = hub.latestEncryptionKeys(otherChainId);
-        uint256 minimum =
-            hub.minEncryptionKeyFee(MessageLib.encodeEncryptionKey(otherChainId, key).length, key.publicKey.length);
-        assertGt(minimum, hub.minDeliveryFee(MessageLib.encodeEncryptionKey(otherChainId, key).length));
+        (uint32 keyId, MessageLib.EncryptionKey memory key) = hub.latestEncryptionKeys(otherChainId);
+        uint256 dataLength = MessageLib.encodeEncryptionKey(otherChainId, keyId, key).length;
+        uint256 minimum = hub.minEncryptionKeyFee(dataLength, key.publicKey.length);
+        assertGt(minimum, hub.minDeliveryFee(dataLength));
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
         hub.sendEncryptionKey{value: minimum - 1}(CHAIN_ID, otherChainId);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 0);
@@ -425,7 +432,7 @@ contract DomainMessagingTest is DomainTestBase {
     function test_sendEncryptionKey_chargesAnMlKemKeysStorage() public {
         MessageLib.EncryptionKey memory key = _mlKemKey("ml-kem");
         _register("fee", feeRecipient, key, 1);
-        uint256 dataLength = MessageLib.encodeEncryptionKey(feeChainId, key).length;
+        uint256 dataLength = MessageLib.encodeEncryptionKey(feeChainId, 1, key).length;
         uint256 minimum = hub.minEncryptionKeyFee(dataLength, 1184);
         assertEq(minimum, hub.minDeliveryFee(dataLength) + 39 * 32_000 * 50 gwei);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
@@ -784,8 +791,8 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_onDomainMessage_storesKeysOnlyFromHubDeliveries() public {
         _registerDomain(hub, "other", K1);
-        MessageLib.EncryptionKey memory key = hub.latestEncryptionKeys(otherChainId);
-        bytes memory data = MessageLib.encodeEncryptionKey(otherChainId, key);
+        (uint32 keyId, MessageLib.EncryptionKey memory key) = hub.latestEncryptionKeys(otherChainId);
+        bytes memory data = MessageLib.encodeEncryptionKey(otherChainId, keyId, key);
 
         // Not a delivery: a direct call, even from the hub's address.
         vm.prank(address(hub));
@@ -813,7 +820,7 @@ contract DomainMessagingTest is DomainTestBase {
         spoke.relayL1Message(wrongSender);
         spoke.relayL1Message(wrongChain);
         vm.stopPrank();
-        assertEq(spoke.encryptionKeys(otherChainId).id, 0);
+        _assertHeldKey(otherChainId, 0, MessageLib.EncryptionKey(0, 0, 0, ""));
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(wrongSender)));
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(wrongChain)));
 
@@ -841,7 +848,7 @@ contract DomainMessagingTest is DomainTestBase {
 
         // The hub's own message stores the key.
         vm.expectEmit(address(spoke));
-        emit IDomainSpoke.EncryptionKeySet(otherChainId, key);
+        emit IDomainSpoke.EncryptionKeySet(otherChainId, keyId, key);
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(
             MessageLib.Message({
@@ -853,12 +860,13 @@ contract DomainMessagingTest is DomainTestBase {
                 nonce: 2
             })
         );
-        assertEq(abi.encode(spoke.encryptionKeys(otherChainId)), abi.encode(key));
+        _assertHeldKey(otherChainId, keyId, key);
         assertEq(spoke.nextL1Nonce(), 3);
     }
 
-    /// @dev Delivers the hub's key message for `key` of `domainChainId` to the spoke under `nonce`.
-    function _relayKey(uint64 domainChainId, MessageLib.EncryptionKey memory key, uint256 nonce)
+    /// @dev Delivers the hub's key message for key `keyId` of `domainChainId` to the spoke under
+    /// `nonce`.
+    function _relayKey(uint64 domainChainId, uint32 keyId, MessageLib.EncryptionKey memory key, uint256 nonce)
         internal
         returns (MessageLib.Message memory message)
     {
@@ -867,7 +875,7 @@ contract DomainMessagingTest is DomainTestBase {
             destinationChainId: CHAIN_ID,
             from: address(hub),
             to: address(spoke),
-            data: MessageLib.encodeEncryptionKey(domainChainId, key),
+            data: MessageLib.encodeEncryptionKey(domainChainId, keyId, key),
             nonce: nonce
         });
         vm.prank(spoke.SYSTEM_RELAYER());
@@ -881,7 +889,7 @@ contract DomainMessagingTest is DomainTestBase {
         uint64 destination = 0x510000004eaf;
         bytes32 slot = 0x7b4e93f8fe9bc472b1fac84156f4243b62a421ce301fbbe4cb12ff9ad4c799aa;
         assertEq(slot, keccak256(abi.encode(uint256(destination), uint256(7))));
-        _relayKey(destination, _key(), 0);
+        _relayKey(destination, 1, _key(), 0);
 
         // `aead(16) | kdf(16) | kem(16) | id(32)` from the high bits down.
         assertEq(vm.load(address(spoke), slot), bytes32(uint256(0x0001_0001_0020_00000001)));
@@ -889,7 +897,9 @@ contract DomainMessagingTest is DomainTestBase {
         bytes32 lengthSlot = bytes32(uint256(slot) + 1);
         assertEq(vm.load(address(spoke), lengthSlot), bytes32(uint256(65)));
         assertEq(vm.load(address(spoke), keccak256(abi.encode(lengthSlot))), bytes32(ENCRYPTION_PUB_KEY));
-        assertEq(abi.encode(precompile.loadKey(address(spoke), destination)), abi.encode(_key()));
+        (uint32 loadedId, MessageLib.EncryptionKey memory loaded) = precompile.loadKey(address(spoke), destination);
+        assertEq(loadedId, 1);
+        assertEq(abi.encode(loaded), abi.encode(_key()));
     }
 
     /// @dev An ML-KEM-768 key spans 37 data words; the precompile's reading of the raw layout
@@ -897,11 +907,13 @@ contract DomainMessagingTest is DomainTestBase {
     function test_encryptionKeyStorageLayout_mlKem() public {
         uint64 destination = 0x510000004eaf;
         MessageLib.EncryptionKey memory key = _mlKemKey("ml-kem");
-        _relayKey(destination, key, 0);
+        _relayKey(destination, 1, key, 0);
         bytes32 lengthSlot = bytes32(uint256(keccak256(abi.encode(uint256(destination), uint256(7)))) + 1);
         assertEq(vm.load(address(spoke), lengthSlot), bytes32(uint256(2 * 1184 + 1)));
-        assertEq(abi.encode(precompile.loadKey(address(spoke), destination)), abi.encode(key));
-        assertEq(abi.encode(spoke.encryptionKeys(destination)), abi.encode(key));
+        (uint32 loadedId, MessageLib.EncryptionKey memory loaded) = precompile.loadKey(address(spoke), destination);
+        assertEq(loadedId, 1);
+        assertEq(abi.encode(loaded), abi.encode(key));
+        _assertHeldKey(destination, 1, key);
     }
 
     /// @dev A retried delivery of an older key must not replace a newer one the spoke already
@@ -910,11 +922,10 @@ contract DomainMessagingTest is DomainTestBase {
     function test_onDomainMessage_rejectsAnOlderKey() public {
         uint64 destination = 0x510000004eaf;
         MessageLib.EncryptionKey memory newer = _mlKemKey("ml-kem");
-        newer.id = 2;
-        _relayKey(destination, newer, 0);
-        MessageLib.Message memory older = _relayKey(destination, _key(), 1);
+        _relayKey(destination, 2, newer, 0);
+        MessageLib.Message memory older = _relayKey(destination, 1, _key(), 1);
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(older)));
-        assertEq(abi.encode(spoke.encryptionKeys(destination)), abi.encode(newer));
+        _assertHeldKey(destination, 2, newer);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IDomainSpoke.WrappedError.selector,
@@ -926,29 +937,29 @@ contract DomainMessagingTest is DomainTestBase {
         );
         spoke.retryL1Message(older);
 
-        MessageLib.Message memory again = _relayKey(destination, newer, 2);
+        MessageLib.Message memory again = _relayKey(destination, 2, newer, 2);
         assertFalse(spoke.failedL1Messages(MessageLib.hashMessage(again)));
     }
 
     function test_failedEncryptionKeyDeliveryIsRetryable() public {
         _registerDomain(hub, "other", K1);
-        MessageLib.EncryptionKey memory key = hub.latestEncryptionKeys(otherChainId);
+        (uint32 keyId, MessageLib.EncryptionKey memory key) = hub.latestEncryptionKeys(otherChainId);
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: uint64(block.chainid),
             destinationChainId: CHAIN_ID,
             from: address(hub),
             to: address(spoke),
-            data: MessageLib.encodeEncryptionKey(otherChainId, key),
+            data: MessageLib.encodeEncryptionKey(otherChainId, keyId, key),
             nonce: 0
         });
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message{gas: 100_000}(message);
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
-        assertEq(spoke.encryptionKeys(otherChainId).id, 0);
+        _assertHeldKey(otherChainId, 0, MessageLib.EncryptionKey(0, 0, 0, ""));
 
         vm.prank(stranger);
         spoke.retryL1Message(message);
-        assertEq(abi.encode(spoke.encryptionKeys(otherChainId)), abi.encode(key));
+        _assertHeldKey(otherChainId, keyId, key);
     }
 
     function test_retryL1Message_wrapsEmptyRevertAndOutOfGasUnderErc7751() public {
@@ -1075,7 +1086,7 @@ contract DomainMessagingTest is DomainTestBase {
         // No sender, target or salt; the data is (alice, bob, 0xcafe) sealed by this spoke for
         // otherChainId under nonce 0 with otherChainId's key 1, as the mock seals it, behind
         // the key's id.
-        MessageLib.EncryptionKey memory key = hub.latestEncryptionKeys(otherChainId);
+        (, MessageLib.EncryptionKey memory key) = hub.latestEncryptionKeys(otherChainId);
         bytes memory ciphertext = abi.encodePacked(
             uint32(1),
             abi.encode(

@@ -126,10 +126,8 @@ library MessageLib {
     }
 
     /// @notice An encryption public key of a domain, with the HPKE suite (RFC 9180) it is used
-    /// with. A key keeps its suite for good, so its id alone tells a ciphertext's reader both.
+    /// with. The hub numbers each domain's keys from 1, and a ciphertext names its key by id.
     struct EncryptionKey {
-        /// @dev Position in the domain's sequence of keys, from 1; assigned by the hub.
-        uint32 id;
         /// @dev HPKE KEM, KDF and AEAD identifiers, from the RFC 9180 registries.
         uint16 kem;
         uint16 kdf;
@@ -151,18 +149,22 @@ library MessageLib {
     }
 
     /// @notice Encodes the payload of the hub's encryption key message to a spoke: the domain a
-    /// key belongs to and the key.
-    function encodeEncryptionKey(uint64 domainChainId, EncryptionKey memory key) internal pure returns (bytes memory) {
-        return abi.encode(domainChainId, key);
+    /// key belongs to, the key's id and the key.
+    function encodeEncryptionKey(uint64 domainChainId, uint32 keyId, EncryptionKey memory key)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return abi.encode(domainChainId, keyId, key);
     }
 
     /// @notice Decodes a payload produced by `encodeEncryptionKey`.
     function decodeEncryptionKey(bytes calldata data)
         internal
         pure
-        returns (uint64 domainChainId, EncryptionKey memory key)
+        returns (uint64 domainChainId, uint32 keyId, EncryptionKey memory key)
     {
-        (domainChainId, key) = abi.decode(data, (uint64, EncryptionKey));
+        (domainChainId, keyId, key) = abi.decode(data, (uint64, uint32, EncryptionKey));
     }
 
     /// @notice Encodes the payload of the hub's allowlist update message to a spoke.

@@ -169,7 +169,6 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             maxUnattestedPeriods_ != 0 && maxUnattestedPeriods_ <= InputQueue.MAX_PERIODS,
             InvalidMaxUnattestedPeriods(InputQueue.MAX_PERIODS)
         );
-        require(encryptionKey.id == 1, InvalidEncryptionKeyId(1));
         _requireValidEncryptionKey(encryptionKey);
 
         uint256 queueConfig = InputQueue.storeConfig(queue, checkpointInterval, maxUnattestedPeriods_, 1);
@@ -197,7 +196,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         }
 
         emit DomainRegistered(domainChainId, feeRecipient, checkpointInterval);
-        emit EncryptionKeyRegistered(domainChainId, encryptionKey);
+        emit EncryptionKeyRegistered(domainChainId, 1, encryptionKey);
     }
 
     function encryptionPubKeyLength(uint16 kem, uint16 kdf, uint16 aead) public pure returns (uint256) {
@@ -241,8 +240,13 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         return _configs[domainChainId].maxUnattestedPeriods;
     }
 
-    function latestEncryptionKeys(uint64 domainChainId) external view returns (MessageLib.EncryptionKey memory) {
-        return _configs[domainChainId].encryptionKeys[_latestEncryptionKeyId(domainChainId)];
+    function latestEncryptionKeys(uint64 domainChainId)
+        external
+        view
+        returns (uint32 keyId, MessageLib.EncryptionKey memory key)
+    {
+        keyId = _latestEncryptionKeyId(domainChainId);
+        key = _configs[domainChainId].encryptionKeys[keyId];
     }
 
     function encryptionKeys(uint64 domainChainId, uint32 keyId)
@@ -443,7 +447,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         // Every registered domain has a key.
         require(keyId != 0, DomainNotRegistered(keyChainId));
         MessageLib.EncryptionKey memory key = _configs[keyChainId].encryptionKeys[keyId];
-        bytes memory data = MessageLib.encodeEncryptionKey(keyChainId, key);
+        bytes memory data = MessageLib.encodeEncryptionKey(keyChainId, keyId, key);
         uint256 minFee = minEncryptionKeyFee(data.length, key.publicKey.length);
         require(msg.value >= minFee, DeliveryFeeTooLow(minFee));
         // The hub itself is the sender, which is how the spoke recognizes the hub's own messages.

@@ -175,12 +175,12 @@ abstract contract DomainTestBase is Test {
 
     /// @dev Key 1 of the X25519 suite, with `publicKey`.
     function _x25519Key(bytes memory publicKey) internal pure returns (MessageLib.EncryptionKey memory) {
-        return MessageLib.EncryptionKey({id: 1, kem: 0x0020, kdf: 0x0001, aead: 0x0001, publicKey: publicKey});
+        return MessageLib.EncryptionKey({kem: 0x0020, kdf: 0x0001, aead: 0x0001, publicKey: publicKey});
     }
 
     /// @dev Key 1 of the ML-KEM-768 suite, with a 1184-byte public key made from `seed`.
     function _mlKemKey(bytes32 seed) internal pure returns (MessageLib.EncryptionKey memory key) {
-        key = MessageLib.EncryptionKey({id: 1, kem: 0x0041, kdf: 0x0001, aead: 0x0001, publicKey: new bytes(1184)});
+        key = MessageLib.EncryptionKey({kem: 0x0041, kdf: 0x0001, aead: 0x0001, publicKey: new bytes(1184)});
         for (uint256 i = 0; i < 1184; i += 32) {
             bytes32 word = keccak256(abi.encode(seed, i));
             for (uint256 j = 0; j < 32 && i + j < 1184; j++) {
@@ -315,19 +315,20 @@ abstract contract DomainTestBase is Test {
 
     /// @dev Opens a mock ciphertext into the delivery's sender, target and payload, as the
     /// destination client would: under the source domain and source nonce the hub recorded it
-    /// with, and the destination's own domain and the key the ciphertext names. It opens under
-    /// nothing else.
+    /// with, and the destination's own domain and the key the ciphertext names, looked up at the
+    /// hub by its id. It opens under nothing else.
     function _openMessage(
+        DomainHub hub,
         bytes memory ciphertext,
         uint64 sourceChainId,
         uint64 destinationChainId,
-        uint256 sourceNonce,
-        MessageLib.EncryptionKey memory key
-    ) internal pure returns (bool opened, address from, address to, bytes memory data) {
+        uint256 sourceNonce
+    ) internal view returns (bool opened, address from, address to, bytes memory data) {
         MockDomainEncryption.Opened memory o =
             MockDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE).openMessage(ciphertext);
+        MessageLib.EncryptionKey memory key = hub.encryptionKeys(destinationChainId, o.keyId);
         opened = o.sourceChainId == sourceChainId && o.destinationChainId == destinationChainId
-            && o.sequenceNumber == sourceNonce && o.keyId == key.id && o.kem == key.kem && o.kdf == key.kdf
+            && o.sequenceNumber == sourceNonce && key.publicKey.length != 0 && o.kem == key.kem && o.kdf == key.kdf
             && o.aead == key.aead && o.publicKeyHash == keccak256(key.publicKey);
         if (opened) (from, to, data) = abi.decode(o.plaintext, (address, address, bytes));
     }
@@ -340,7 +341,7 @@ abstract contract DomainTestBase is Test {
         uint64 domainChainId = spoke.DOMAIN_CHAIN_ID();
         uint256 nonce = hub.l1MessageCounts(domainChainId);
         hub.sendEncryptionKey{value: DELIVERY_FEE}(domainChainId, keyChainId);
-        MessageLib.EncryptionKey memory key = hub.latestEncryptionKeys(keyChainId);
+        (uint32 keyId, MessageLib.EncryptionKey memory key) = hub.latestEncryptionKeys(keyChainId);
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(
             MessageLib.Message({
@@ -348,10 +349,12 @@ abstract contract DomainTestBase is Test {
                 destinationChainId: domainChainId,
                 from: address(hub),
                 to: address(spoke),
-                data: MessageLib.encodeEncryptionKey(keyChainId, key),
+                data: MessageLib.encodeEncryptionKey(keyChainId, keyId, key),
                 nonce: nonce
             })
         );
-        assertEq(abi.encode(spoke.encryptionKeys(keyChainId)), abi.encode(key), "encryption key not delivered");
+        (uint32 heldId, MessageLib.EncryptionKey memory held) = spoke.encryptionKeys(keyChainId);
+        assertEq(heldId, keyId, "encryption key not delivered");
+        assertEq(abi.encode(held), abi.encode(key), "encryption key not delivered");
     }
 }

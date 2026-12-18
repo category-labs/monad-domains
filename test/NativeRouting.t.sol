@@ -128,7 +128,7 @@ contract NativeRoutingTest is DomainTestBase {
         returns (MessageLib.Message memory)
     {
         (bool opened, address from, address to, bytes memory data) =
-            _openMessage(ciphertext, source, destination, sourceNonce, hub.latestEncryptionKeys(destination));
+            _openMessage(hub, ciphertext, source, destination, sourceNonce);
         assertTrue(opened, "the destination client must open the forwarded ciphertext");
         return MessageLib.Message({
             sourceChainId: source, destinationChainId: destination, from: from, to: to, data: data, nonce: nonce
@@ -174,8 +174,8 @@ contract NativeRoutingTest is DomainTestBase {
         assertEq(opened.sourceChainId, A);
         assertEq(opened.destinationChainId, B);
         assertEq(opened.sequenceNumber, 0);
-        MessageLib.EncryptionKey memory keyB = hub.latestEncryptionKeys(B);
-        assertEq(opened.keyId, keyB.id, "named by its key id");
+        (uint32 keyIdB, MessageLib.EncryptionKey memory keyB) = hub.latestEncryptionKeys(B);
+        assertEq(opened.keyId, keyIdB, "named by its key id");
         assertEq(opened.publicKeyHash, keccak256(keyB.publicKey), "sealed under B's registered key");
         assertEq(opened.plaintext, MessageLib.encodePlaintext(alice, address(receiver), hex"abcd"));
         assertEq(precompile.seals(), 1);
@@ -677,25 +677,24 @@ contract NativeRoutingTest is DomainTestBase {
     /// another domain. The hub forwards both; neither destination client can open its copy.
     function test_ciphertextOpensOnlyAsTheMessageItWasSealedAs() public {
         MessageLib.DomainMessage memory message = _send(address(receiver), hex"1234");
-        MessageLib.EncryptionKey memory keyB = hub.latestEncryptionKeys(B);
-        (bool opened,,,) = _openMessage(message.data, A, B, message.sourceNonce, keyB);
+        (bool opened,,,) = _openMessage(hub, message.data, A, B, message.sourceNonce);
         assertTrue(opened);
 
         MessageLib.DomainMessage memory replayed = abi.decode(abi.encode(message), (MessageLib.DomainMessage));
         replayed.sourceNonce = 7;
         _post(hub, A, _id(replayed));
         assertTrue(hub.relayDomainMessage{value: DELIVERY_FEE}(replayed, _id(replayed), new bytes32[](0)));
-        (opened,,,) = _openMessage(replayed.data, A, B, replayed.sourceNonce, keyB);
+        (opened,,,) = _openMessage(hub, replayed.data, A, B, replayed.sourceNonce);
         assertFalse(opened, "another source nonce");
 
         replayed.sourceNonce = message.sourceNonce;
         replayed.destinationChainId = C;
         _post(hub, A, _id(replayed));
         assertTrue(hub.relayDomainMessage{value: DELIVERY_FEE}(replayed, _id(replayed), new bytes32[](0)));
-        (opened,,,) = _openMessage(replayed.data, A, C, replayed.sourceNonce, hub.latestEncryptionKeys(C));
+        (opened,,,) = _openMessage(hub, replayed.data, A, C, replayed.sourceNonce);
         assertFalse(opened, "another destination");
 
-        (opened,,,) = _openMessage(message.data, C, B, message.sourceNonce, keyB);
+        (opened,,,) = _openMessage(hub, message.data, C, B, message.sourceNonce);
         assertFalse(opened, "another source domain");
     }
 

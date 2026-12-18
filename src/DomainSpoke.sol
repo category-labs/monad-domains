@@ -9,6 +9,18 @@ import {IDomainEncryption, DOMAIN_ENCRYPTION_PRECOMPILE} from "./interfaces/IDom
 import {MessageLib} from "./libraries/MessageLib.sol";
 
 contract DomainSpoke is IDomainSpoke {
+    /// @dev An encryption key of another domain and its id, as the encryption precompile reads
+    /// them: the first word packs `aead(16) | kdf(16) | kem(16) | id(32)` from the high bits
+    /// down, the second is the public key in Solidity's `bytes` layout (the length word, the
+    /// data from its hash on).
+    struct HeldEncryptionKey {
+        uint32 id;
+        uint16 kem;
+        uint16 kdf;
+        uint16 aead;
+        bytes publicKey;
+    }
+
     /// @notice The hub address is zero.
     error ZeroHub();
     /// @notice The domain chain id matches the L1 chain id.
@@ -52,10 +64,8 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Accounts besides the policy owner that the domain RPC lets read every log of a
     /// contract.
     mapping(address target => mapping(address reader => bool allowed)) public logReaders;
-    /// @dev Latest encryption key of each other domain the hub has sent. A key's first word
-    /// packs `aead(16) | kdf(16) | kem(16) | id(32)` from the high bits down; its second is the
-    /// public key in Solidity's `bytes` layout (the length word, the data from its hash on).
-    mapping(uint64 domainChainId => MessageLib.EncryptionKey key) internal _encryptionKeys;
+    /// @dev Latest encryption key of each other domain the hub has sent, with its id.
+    mapping(uint64 domainChainId => HeldEncryptionKey key) internal _encryptionKeys;
     /// @notice Accounts on each allowlist, as the hub's updates left them.
     mapping(MessageLib.Allowlist list => mapping(address account => bool allowed)) public allowlists;
     /// @notice Whether each allowlist is enforced; one that is not admits every account.
@@ -158,8 +168,13 @@ contract DomainSpoke is IDomainSpoke {
         return !allowlistEnforced[list] || allowlists[list][account];
     }
 
-    function encryptionKeys(uint64 domainChainId) external view returns (MessageLib.EncryptionKey memory) {
-        return _encryptionKeys[domainChainId];
+    function encryptionKeys(uint64 domainChainId)
+        external
+        view
+        returns (uint32 keyId, MessageLib.EncryptionKey memory key)
+    {
+        HeldEncryptionKey storage held = _encryptionKeys[domainChainId];
+        return (held.id, MessageLib.EncryptionKey(held.kem, held.kdf, held.aead, held.publicKey));
     }
 
     // ---------------------------------------------------------------------
@@ -227,14 +242,20 @@ contract DomainSpoke is IDomainSpoke {
         if (MessageLib.isAllowlistUpdate(data)) {
             _updateAllowlist(MessageLib.decodeAllowlistUpdate(data));
         } else {
-            (uint64 domainChainId, MessageLib.EncryptionKey memory key) = MessageLib.decodeEncryptionKey(data);
+            (uint64 domainChainId, uint32 keyId, MessageLib.EncryptionKey memory key) =
+                MessageLib.decodeEncryptionKey(data);
             // A failed delivery can be retried after a later key was stored, so an older key is
             // rejected instead of replacing it. The hub never gives one id two keys, so
             // storing the same key again changes nothing.
-            uint32 latestKeyId = _encryptionKeys[domainChainId].id;
-            require(key.id >= latestKeyId, StaleEncryptionKey(latestKeyId));
-            _encryptionKeys[domainChainId] = key;
-            emit EncryptionKeySet(domainChainId, key);
+            HeldEncryptionKey storage held = _encryptionKeys[domainChainId];
+            uint32 latestKeyId = held.id;
+            require(keyId >= latestKeyId, StaleEncryptionKey(latestKeyId));
+            held.id = keyId;
+            held.kem = key.kem;
+            held.kdf = key.kdf;
+            held.aead = key.aead;
+            held.publicKey = key.publicKey;
+            emit EncryptionKeySet(domainChainId, keyId, key);
         }
     }
 

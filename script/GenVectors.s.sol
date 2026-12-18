@@ -95,14 +95,14 @@ contract GenVectors is Script {
 
         // Payload of the hub's encryption key message: key 1 of the X25519 suite.
         console.log(
-            "keccak256(encodeEncryptionKey(8888, {1, 0x0020, 0x0001, 0x0001, keccak256('encryption public key')}))"
+            "keccak256(encodeEncryptionKey(8888, 1, {0x0020, 0x0001, 0x0001, keccak256('encryption public key')}))"
         );
         console.logBytes32(
             keccak256(
                 MessageLib.encodeEncryptionKey(
                     8888,
+                    1,
                     MessageLib.EncryptionKey({
-                        id: 1,
                         kem: 0x0020,
                         kdf: 0x0001,
                         aead: 0x0001,
