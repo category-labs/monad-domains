@@ -28,7 +28,6 @@ export const HUB_RELAY_ABI = parseAbi([
   "error UnknownAnchor()",
   "error InvalidProof()",
   "error UnexpectedL1CallbackFee()",
-  "error NoEncryptionPubKey(uint64 domainChainId)",
   "error DeliveryFeeTooLow(uint256 minFee)",
   "error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit)",
   "error DomainBlockSizeLimitExceeded(uint256 words, uint256 limit)",

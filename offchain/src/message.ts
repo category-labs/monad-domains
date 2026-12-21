@@ -8,6 +8,7 @@ import {
   type Address,
   type Hex,
 } from "viem";
+import type { EncryptionConfig } from "./encryption.js";
 
 export const DOMAIN_MESSAGE_PARAMS = parseAbiParameters(
   "(uint64 sourceChainId, uint64 destinationChainId, address from, address to, uint256 sourceNonce, bytes32 salt, bytes data) message",
@@ -21,7 +22,7 @@ export interface MessageContext {
 /**
  * A domain-origin envelope. Bound for the L1, `from`, `to` and `data` are the sender, target and
  * payload. Bound for another domain, `from`, `to` and `salt` are zero and `data` is
- * `encodePlaintext(from, to, data)` sealed to that domain's encryption public key.
+ * `encodePlaintext(from, to, data)` sealed to that domain's encryption config.
  */
 export interface DomainMessage {
   sourceChainId: bigint;
@@ -88,17 +89,19 @@ export function decodePlaintext(plaintext: Hex): MessagePlaintext {
   return { from, to, data };
 }
 
-const ENCRYPTION_PUB_KEY_PARAMS = parseAbiParameters("uint64 domainChainId, bytes32 encryptionPubKey");
+const ENCRYPTION_CONFIG_PARAMS = parseAbiParameters(
+  "uint64 domainChainId, uint32 keyId, uint8 scheme, bytes publicKey",
+);
 
-/** Mirrors `MessageLib.encodeEncryptionPubKey`: the payload of the hub's encryption public key message to a spoke. */
-export function encodeEncryptionPubKey(domainChainId: bigint, encryptionPubKey: Hex): Hex {
-  return encodeAbiParameters(ENCRYPTION_PUB_KEY_PARAMS, [domainChainId, encryptionPubKey]);
+/** Mirrors `MessageLib.encodeEncryptionConfig`: the payload of the hub's encryption config message to a spoke. */
+export function encodeEncryptionConfig(domainChainId: bigint, config: EncryptionConfig): Hex {
+  return encodeAbiParameters(ENCRYPTION_CONFIG_PARAMS, [domainChainId, config.keyId, config.scheme, config.publicKey]);
 }
 
-/** Mirrors `MessageLib.decodeEncryptionPubKey`. */
-export function decodeEncryptionPubKey(data: Hex): { domainChainId: bigint; encryptionPubKey: Hex } {
-  const [domainChainId, encryptionPubKey] = decodeAbiParameters(ENCRYPTION_PUB_KEY_PARAMS, data);
-  return { domainChainId, encryptionPubKey };
+/** Mirrors `MessageLib.decodeEncryptionConfig`. */
+export function decodeEncryptionConfig(data: Hex): { domainChainId: bigint; config: EncryptionConfig } {
+  const [domainChainId, keyId, scheme, publicKey] = decodeAbiParameters(ENCRYPTION_CONFIG_PARAMS, data);
+  return { domainChainId, config: { keyId, scheme, publicKey } };
 }
 
 /** Mirrors `MessageLib.Allowlist`. */

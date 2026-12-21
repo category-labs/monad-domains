@@ -7,6 +7,7 @@ import {DomainHub} from "../../src/DomainHub.sol";
 import {DomainSpoke} from "../../src/DomainSpoke.sol";
 import {DOMAIN_ENCRYPTION_PRECOMPILE} from "../../src/interfaces/IDomainEncryption.sol";
 import {MessageLib} from "../../src/libraries/MessageLib.sol";
+import {EncryptionConfig, EncryptionScheme} from "../../src/libraries/EncryptionConfig.sol";
 import {MerkleTreeLib} from "./MerkleTreeLib.sol";
 import {MockDomainEncryption} from "../mocks/MockDomainEncryption.sol";
 
@@ -29,11 +30,22 @@ abstract contract DomainTestBase is Test {
 
     /// @dev Fee attached to test deliveries: above the hub's minimum for any test payload.
     uint256 internal constant DELIVERY_FEE = 0.1 ether;
+    /// @dev Key ID of the encryption config a domain registers with.
+    uint32 internal constant KEY_ID = 1;
 
     /// @dev The hub's `minSequencingFee`, without a call, so it can sit between a prank or an
     /// expected revert and the sequencing call.
     function _sequencingFee(uint256 payloadLength) internal pure returns (uint256) {
         return (21_000 + 10 * payloadLength) * 50 gwei;
+    }
+
+    /// @dev Intrinsic gas of a transaction with `input` as its data, which its gas limit pays
+    /// before any of it reaches the spoke.
+    function _intrinsicGas(bytes memory input) internal pure returns (uint256 gas) {
+        gas = 21_000;
+        for (uint256 i = 0; i < input.length; i++) {
+            gas += input[i] == 0 ? 4 : 16;
+        }
     }
 
     /// @dev Registered as every test domain's fee recipient.
@@ -68,6 +80,12 @@ abstract contract DomainTestBase is Test {
 
     function _queueWord(DomainHub hub, uint64 chainId, uint256 slot) internal view returns (uint256) {
         return uint256(vm.load(address(hub), bytes32(_queueBase(chainId) + slot)));
+    }
+
+    /// @dev Makes `keyId` the domain's active key ID, in the queue's config word.
+    function _setActiveKeyId(DomainHub hub, uint64 chainId, uint32 keyId) internal {
+        uint256 config = _queueWord(hub, chainId, 2) & ~(uint256(type(uint32).max) << 72);
+        vm.store(address(hub), bytes32(_queueBase(chainId) + 2), bytes32(config | (uint256(keyId) << 72)));
     }
 
     function _queueBounds(DomainHub hub, uint64 chainId) internal view returns (uint64 head, uint64 tail) {
@@ -145,7 +163,7 @@ abstract contract DomainTestBase is Test {
     // ---------------------------------------------------------------------
 
     /// @dev Registers a domain for `salt` with the validators behind `keys`, the test contract as fee
-    /// recipient, `_encryptionPubKey(chainId)` as the encryption public key and the shared
+    /// recipient, `_encryptionConfig(chainId)` as the encryption config and the shared
     /// checkpoint interval.
     function _registerDomain(DomainHub hub, bytes32 salt, uint256[] memory keys, uint256 quorum)
         internal
@@ -157,7 +175,7 @@ abstract contract DomainTestBase is Test {
             _addresses(keys),
             quorum,
             address(this),
-            _encryptionPubKey(chainId),
+            _encryptionConfig(chainId),
             CHECKPOINT_INTERVAL,
             MAX_UNATTESTED_PERIODS
         );
@@ -168,10 +186,19 @@ abstract contract DomainTestBase is Test {
         return _registerDomain(hub, salt, _keys(key), 1);
     }
 
-    /// @dev A well-formed, domain-specific encryption public key: 32 bytes, the size of an X25519
-    /// public key.
-    function _encryptionPubKey(uint64 chainId) internal pure returns (bytes memory) {
-        return abi.encodePacked(keccak256(abi.encode("encryption public key", chainId)));
+    /// @dev A well-formed, domain-specific encryption config: `HPKE_X25519_HKDF_SHA256_AES_128_GCM`
+    /// with 32 bytes, the size of an X25519 public key.
+    function _encryptionConfig(uint64 chainId) internal pure returns (EncryptionConfig memory) {
+        return _hpkeX25519(abi.encodePacked(keccak256(abi.encode("encryption public key", chainId))));
+    }
+
+    function _hpkeX25519(bytes memory publicKey) internal pure returns (EncryptionConfig memory) {
+        return EncryptionConfig({scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM, publicKey: publicKey});
+    }
+
+    /// @dev A transaction the hub sequences for a domain: its active key ID, then `body`.
+    function _sealed(bytes memory body) internal pure returns (bytes memory) {
+        return abi.encodePacked(KEY_ID, body);
     }
 
     // ---------------------------------------------------------------------
@@ -289,7 +316,7 @@ abstract contract DomainTestBase is Test {
     // ---------------------------------------------------------------------
 
     /// @dev Deploys the encryption precompile mock at its address, with `TEST_SALT` as its
-    /// salt; give a spoke destination keys with `_deliverEncryptionPubKey`.
+    /// salt; give a spoke destination configs with `_deliverEncryptionConfig`.
     function _deployEncryptionPrecompile() internal returns (MockDomainEncryption precompile) {
         vm.etch(DOMAIN_ENCRYPTION_PRECOMPILE, address(new MockDomainEncryption(TEST_SALT)).code);
         vm.label(DOMAIN_ENCRYPTION_PRECOMPILE, "DomainEncryption");
@@ -298,31 +325,33 @@ abstract contract DomainTestBase is Test {
 
     /// @dev Opens a mock ciphertext into the delivery's sender, target and payload, as the
     /// destination client would: under the source domain and source nonce the hub recorded it
-    /// with, and the destination's own domain and key. It opens under nothing else.
+    /// with, and the destination's own domain and active encryption config. It opens under
+    /// nothing else.
     function _openMessage(
+        DomainHub hub,
         bytes memory ciphertext,
         uint64 sourceChainId,
         uint64 destinationChainId,
-        uint256 sourceNonce,
-        bytes32 encryptionPubKey
-    ) internal pure returns (bool opened, address from, address to, bytes memory data) {
-        (, uint64 source, uint64 destination, uint256 sequence, bytes32 key, bytes memory plaintext) =
+        uint256 sourceNonce
+    ) internal view returns (bool opened, address from, address to, bytes memory data) {
+        MockDomainEncryption.Sealed memory message =
             MockDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE).openMessage(ciphertext);
-        opened = source == sourceChainId && destination == destinationChainId && sequence == sourceNonce
-            && key == encryptionPubKey;
-        if (opened) (from, to, data) = abi.decode(plaintext, (address, address, bytes));
+        (uint32 keyId, EncryptionConfig memory config) = hub.activeEncryptionConfig(destinationChainId);
+        opened = message.sourceChainId == sourceChainId && message.destinationChainId == destinationChainId
+            && message.sequenceNumber == sourceNonce && message.keyId == keyId && message.scheme == uint8(config.scheme)
+            && keccak256(message.publicKey) == keccak256(config.publicKey);
+        if (opened) (from, to, data) = abi.decode(message.plaintext, (address, address, bytes));
     }
 
-    /// @dev Gives `spoke` the encryption public key of `keyChainId` the way the protocol does: the
-    /// hub records the key as an L1 message from itself to `DOMAIN_SPOKE`, and the client delivers
-    /// it. The simulated domains share one test chain, so their spokes cannot all sit at
+    /// @dev Gives `spoke` the active encryption config of `keyChainId` the way the protocol does:
+    /// the hub records the config as an L1 message from itself to `DOMAIN_SPOKE`, and the client
+    /// delivers it. The simulated domains share one test chain, so their spokes cannot all sit at
     /// `DOMAIN_SPOKE`; the delivery goes to `spoke` in its place.
-    function _deliverEncryptionPubKey(DomainHub hub, DomainSpoke spoke, uint64 keyChainId) internal {
+    function _deliverEncryptionConfig(DomainHub hub, DomainSpoke spoke, uint64 keyChainId) internal {
         uint64 domainChainId = spoke.DOMAIN_CHAIN_ID();
         uint256 nonce = hub.l1MessageCounts(domainChainId);
-        hub.sendEncryptionPubKey{value: DELIVERY_FEE}(domainChainId, keyChainId);
-        bytes32 key = bytes32(hub.encryptionPubKeys(keyChainId));
-        bytes memory data = MessageLib.encodeEncryptionPubKey(keyChainId, key);
+        hub.sendEncryptionConfig{value: DELIVERY_FEE}(domainChainId, keyChainId);
+        (uint32 keyId, EncryptionConfig memory config) = hub.activeEncryptionConfig(keyChainId);
         vm.prank(spoke.SYSTEM_RELAYER());
         spoke.relayL1Message(
             MessageLib.Message({
@@ -330,10 +359,13 @@ abstract contract DomainTestBase is Test {
                 destinationChainId: domainChainId,
                 from: address(hub),
                 to: address(spoke),
-                data: data,
+                data: MessageLib.encodeEncryptionConfig(keyChainId, keyId, config),
                 nonce: nonce
             })
         );
-        assertEq(spoke.encryptionPubKeys(keyChainId), key, "encryption public key not delivered");
+        (uint32 heldKeyId, EncryptionConfig memory held) = spoke.encryptionConfigs(keyChainId);
+        assertEq(heldKeyId, keyId, "encryption config not delivered");
+        assertEq(uint8(held.scheme), uint8(config.scheme));
+        assertEq(held.publicKey, config.publicKey);
     }
 }

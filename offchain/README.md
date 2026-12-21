@@ -78,22 +78,25 @@ limit it is given (default 1,000,000) instead of an estimate.
 
 ## Transaction encryption
 
-Every domain transaction handed to `sequenceToDomain` can be HPKE-encrypted to the
-domain's *encryption public key*, so the L1 only ever sees ciphertext and the domain execution
-client — the holder of the encryption secret key — decrypts before executing. `src/encryption.ts`
-implements the fixed RFC 9180 Base-mode profile the client expects:
+Every domain transaction handed to `sequenceToDomain` is encrypted to the domain's active
+*encryption config*, a scheme and a public key the hub names by a key ID, so the L1 only ever
+sees ciphertext and the domain execution client — the holder of the encryption secret key —
+decrypts before executing. The hub reverts a transaction that does not lead with the active key
+ID. `src/encryption.ts` implements the only scheme, `HPKE_X25519_HKDF_SHA256_AES_128_GCM`: the fixed
+RFC 9180 Base-mode profile the client expects.
 
 - KEM `DHKEM(X25519, HKDF-SHA256)`, KDF `HKDF-SHA256`, AEAD `AES-128-GCM`
 - empty `info`, associated data = `abi.encode("monad-transaction-encryption-v1", uint64 domainChainId, uint32 keyId)`
-- payload = `keyId[4] || enc[32] || AEAD(signed_transaction)`, where `keyId` is 1, the ID of the
-  domain's registered key; the domain still indexes the transaction by the hash of its plaintext
-  bytes
+- payload = `keyId[4] || enc[32] || AEAD(signed_transaction)`, where `keyId` is the config's key
+  ID, 1 for the config a domain registers with; the domain still indexes the transaction by the
+  hash of its plaintext bytes
 
 The execution client and senders must use the exact same associated data.
 
-`npm run setup` publishes `ENCRYPTION_PUB_KEY` and uses it to encrypt the deployment transactions.
-`npm run sequence` uses `ENCRYPTION_PUB_KEY` or reads the key from the hub. It rejects a missing key
-instead of sending plaintext. The domain's execution client holds the receiver key
+`npm run setup` registers `ENCRYPTION_PUB_KEY` as the domain's `HPKE_X25519_HKDF_SHA256_AES_128_GCM`
+config and encrypts the deployment transactions to it. `npm run sequence` reads the active config
+from the hub (`readEncryptionConfig`) and rejects a domain without one instead of sending
+plaintext. The domain's execution client holds the receiver key
 (`monad-domain --domain <id> <key.pem>`), decrypts every payload and drops plaintext.
 
 The two sides use different key encodings — the client loads an unencrypted PKCS#8 PEM, senders
@@ -156,16 +159,16 @@ heights (`fetchBatches` lists them, with the domain blocks each one spans).
 
 Every domain-bound message is sealed on chain: the spoke hands
 `encodePlaintext(msg.sender, to, data)` to the execution client's encryption precompile, which
-seals it to the destination's encryption public key bound to the source domain, the destination and the
+seals it to the destination's encryption config bound to the source domain, the destination and the
 envelope's nonce. The envelope names neither sender nor target and carries
 no salt, as the ciphertext already hides its content; an envelope to the L1 gets its salt from the
 same precompile. The hub forwards the envelope as an
 `EncryptedMessageRecorded` delivery carrying only the ciphertext, which the destination client
 opens into `(from, to, data)` before deriving the system transaction. A
-spoke learns another domain's key through `hub.sendEncryptionPubKey(domainChainId, keyChainId)`,
-which anyone may call for the delivery fee: the hub records the key as an L1 message from itself
-and the spoke stores it only from such a delivery. Sending to a domain whose key the spoke does
-not hold reverts, so a domain registered without an encryption public key cannot receive domain messages.
+spoke learns another domain's active config through `hub.sendEncryptionConfig(domainChainId, keyChainId)`,
+which anyone may call for the delivery fee: the hub records the config as an L1 message from itself
+and the spoke stores it only from such a delivery. Sending to a domain whose config the spoke does
+not hold reverts.
 Tracking a sealed message on its destination needs its plaintext, the `{ from, to, data }` it was
 sent with (see `routedMessageDeliveryStatus` below).
 

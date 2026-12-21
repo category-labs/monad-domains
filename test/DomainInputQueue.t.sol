@@ -22,7 +22,7 @@ contract ReenteringRecipient {
     receive() external payable {
         if (entered) return;
         entered = true;
-        HUB.sequenceToDomain{value: HUB.minSequencingFee(1)}(CHAIN_ID, hex"1e");
+        HUB.sequenceToDomain{value: HUB.minSequencingFee(5)}(CHAIN_ID, hex"000000011e");
         HUB.sendL1Message{value: HUB.minDeliveryFee(1)}(CHAIN_ID, address(this), hex"1e");
     }
 }
@@ -62,7 +62,7 @@ contract DomainInputQueueTest is DomainTestBase {
             _addresses(_keys(VALIDATOR_KEY)),
             1,
             address(this),
-            _encryptionPubKey(hub.deriveChainId(address(this), salt)),
+            _encryptionConfig(hub.deriveChainId(address(this), salt)),
             CHECKPOINT_INTERVAL,
             maxUnattestedPeriods
         );
@@ -142,13 +142,15 @@ contract DomainInputQueueTest is DomainTestBase {
         vm.store(address(hub), bytes32(_queueBase(CHAIN_ID) + 1), bytes32(state));
     }
 
-    function _sequence(uint64 chainId, bytes memory rlpTx) internal {
+    /// @dev Sequences `body` behind the domain's key ID, which the hub requires.
+    function _sequence(uint64 chainId, bytes memory body) internal {
+        bytes memory rlpTx = _sealed(body);
         vm.prank(alice);
         hub.sequenceToDomain{value: _sequencingFee(rlpTx.length)}(chainId, rlpTx);
     }
 
-    function _sequence(bytes memory rlpTx) internal {
-        _sequence(CHAIN_ID, rlpTx);
+    function _sequence(bytes memory body) internal {
+        _sequence(CHAIN_ID, body);
     }
 
     function _attestAt(uint64 chainId, uint64 l1Block) internal {
@@ -165,12 +167,12 @@ contract DomainInputQueueTest is DomainTestBase {
 
     function test_firstPageFollowsTheLayout() public {
         vm.roll(25);
-        hub.registerDomain("other", _addresses(_keys(VALIDATOR_KEY)), 1, bob, _encryptionPubKey(otherChainId), 10, 7);
+        hub.registerDomain("other", _addresses(_keys(VALIDATOR_KEY)), 1, bob, _encryptionConfig(otherChainId), 10, 7);
         // The queue starts on a page boundary.
         assertEq(_queueBase(otherChainId) % 128, 0);
 
-        // config: zero(184) | maxUnattestedPeriods(8) | checkpointInterval(64)
-        assertEq(_word(otherChainId, 2), (uint256(7) << 64) | 10);
+        // config: zero(152) | activeKeyId(32) | maxUnattestedPeriods(8) | checkpointInterval(64)
+        assertEq(_word(otherChainId, 2), (uint256(KEY_ID) << 72) | (uint256(7) << 64) | 10);
         // latest block: gasSold(64) | inputWords(64) | l1BlockNumber(64) | domainBlockNumber(64)
         assertEq(_word(otherChainId, 0), uint256(25) << 64);
         // queue state: messageCount(64) | firstPeriod(64) | tail(64) | head(64)
@@ -185,7 +187,7 @@ contract DomainInputQueueTest is DomainTestBase {
         vm.prank(alice);
         hub.sendL1Message{value: fee}(otherChainId, bob, hex"01");
         vm.prank(alice);
-        hub.sequenceToDomain{value: 2 ether}(otherChainId, hex"02");
+        hub.sequenceToDomain{value: 2 ether}(otherChainId, _sealed(hex"02"));
 
         uint256 gasSold = (fee + 2 ether) / hub.DOMAIN_GAS_PRICE();
         // The message takes a header and two chunks, the transaction a header and one.
@@ -211,7 +213,7 @@ contract DomainInputQueueTest is DomainTestBase {
         vm.warp(2_000);
         vm.prevrandao(randao);
         _register("other", 3);
-        bytes memory rlpTx = _payload(33, 5);
+        bytes memory rlpTx = _sealed(_payload(29, 5));
         vm.prank(alice);
         hub.sequenceToDomain{value: 1 ether}(otherChainId, rlpTx);
 
@@ -238,14 +240,15 @@ contract DomainInputQueueTest is DomainTestBase {
             (uint256(4) << 248) | (uint256(8) << 184) | (uint256(2_001) << 120) | (uint256(1) << 56)
         );
         assertEq(_word(otherChainId, DATA + 6), uint256(randao));
-        // An empty payload is a header alone.
-        assertEq(_word(otherChainId, DATA + 7), (uint256(1) << 248) | _sequencingFee(0));
+        // The smallest transaction, a key ID alone, is a header and one chunk.
+        assertEq(_word(otherChainId, DATA + 7), (uint256(1) << 248) | (uint256(4) << 216) | _sequencingFee(4));
+        assertEq(_word(otherChainId, DATA + 8), (uint256(1) << 248) | (uint256(KEY_ID) << 216));
         (uint64 head,) = _queueBounds(hub, otherChainId);
-        assertEq(head, 8);
+        assertEq(head, 9);
     }
 
     function test_noZeroWordIsStored() public {
-        _sequence(new bytes(31 * 40));
+        _sequence(new bytes(31 * 40 - 4));
         (uint64 head,) = _queueBounds(hub, CHAIN_ID);
         assertEq(head, BLOCK_WORDS + 41);
         for (uint256 i = 0; i < head; i++) {
@@ -260,7 +263,7 @@ contract DomainInputQueueTest is DomainTestBase {
     function test_recordsTransactionsAndMessagesInL1Order() public {
         uint256 fee = hub.minDeliveryFee(3);
         vm.prank(alice);
-        hub.sequenceToDomain{value: 1 ether}(CHAIN_ID, hex"c0ffee");
+        hub.sequenceToDomain{value: 1 ether}(CHAIN_ID, _sealed(hex"c0ffee"));
         vm.roll(2);
         vm.prank(alice);
         hub.sendL1Message{value: fee}(CHAIN_ID, bob, hex"010203");
@@ -273,7 +276,7 @@ contract DomainInputQueueTest is DomainTestBase {
         assertEq(entries.length, 3);
         assertEq(entries[0].kind, InputQueue.TRANSACTION);
         assertEq(entries[0].fee, 1 ether);
-        assertEq(entries[0].payload, hex"c0ffee");
+        assertEq(entries[0].payload, _sealed(hex"c0ffee"));
         assertEq(entries[1].kind, InputQueue.MESSAGE);
         assertEq(entries[1].fee, fee);
         assertEq(entries[1].payload, abi.encodePacked(uint64(block.chainid), alice, bob, uint64(0), hex"010203"));
@@ -301,18 +304,18 @@ contract DomainInputQueueTest is DomainTestBase {
         assertEq(entries[0].kind, InputQueue.BLOCK);
         assertEq(entries[0].l1BlockNumber, 1);
         assertEq(entries[0].domainBlockNumber, 0);
-        assertEq(entries[1].payload, hex"01");
+        assertEq(entries[1].payload, _sealed(hex"01"));
         assertEq(entries[2].kind, InputQueue.BLOCK);
         assertEq(entries[2].l1BlockNumber, 5);
         assertEq(entries[2].l1Timestamp, 500);
         assertEq(entries[2].domainBlockNumber, 1);
         assertEq(entries[2].prevrandao, bytes32(uint256(5)));
-        assertEq(entries[3].payload, hex"05");
+        assertEq(entries[3].payload, _sealed(hex"05"));
         assertEq(entries[4].kind, InputQueue.MESSAGE);
         assertEq(entries[5].kind, InputQueue.BLOCK);
         assertEq(entries[5].l1BlockNumber, 9);
         assertEq(entries[5].domainBlockNumber, 2);
-        assertEq(entries[6].payload, hex"09");
+        assertEq(entries[6].payload, _sealed(hex"09"));
     }
 
     function test_blockEntryCarriesTheSlotNumberWhenTheL1HasOne() public {
@@ -341,8 +344,8 @@ contract DomainInputQueueTest is DomainTestBase {
         _sequence(hex"01");
         _sequence(otherChainId, hex"02");
         assertEq(_inputs(CHAIN_ID).length, 1);
-        assertEq(_inputs(CHAIN_ID)[0].payload, hex"01");
-        assertEq(_inputs(otherChainId)[0].payload, hex"02");
+        assertEq(_inputs(CHAIN_ID)[0].payload, _sealed(hex"01"));
+        assertEq(_inputs(otherChainId)[0].payload, _sealed(hex"02"));
     }
 
     function test_revertedCallRecordsNothing() public {
@@ -359,7 +362,7 @@ contract DomainInputQueueTest is DomainTestBase {
                 IDomainHub.DomainBlockGasLimitExceeded.selector, 150_000_001, hub.DOMAIN_BLOCK_GAS_LIMIT()
             )
         );
-        hub.sequenceToDomain{value: 150_000_001 * 50 gwei}(CHAIN_ID, hex"01");
+        hub.sequenceToDomain{value: 150_000_001 * 50 gwei}(CHAIN_ID, _sealed(hex"01"));
         assertEq(bytes32(_word(CHAIN_ID, 0)), latest);
         assertEq(bytes32(_word(CHAIN_ID, 1)), state);
     }
@@ -375,9 +378,9 @@ contract DomainInputQueueTest is DomainTestBase {
 
         QueueEntry[] memory entries = _inputs(CHAIN_ID);
         assertEq(entries.length, 3);
-        assertEq(entries[0].payload, hex"ff");
-        assertEq(entries[1].payload, payload);
-        assertEq(entries[2].payload, hex"ee");
+        assertEq(entries[0].payload, _sealed(hex"ff"));
+        assertEq(entries[1].payload, _sealed(payload));
+        assertEq(entries[2].payload, _sealed(hex"ee"));
     }
 
     /// @dev Recording an input does not call the fee recipient; a withdrawal does. The inputs
@@ -390,7 +393,7 @@ contract DomainInputQueueTest is DomainTestBase {
             _addresses(_keys(VALIDATOR_KEY)),
             1,
             address(recipient),
-            _encryptionPubKey(otherChainId),
+            _encryptionConfig(otherChainId),
             CHECKPOINT_INTERVAL,
             3
         );
@@ -405,7 +408,7 @@ contract DomainInputQueueTest is DomainTestBase {
         QueueEntry[] memory entries = _inputs(otherChainId);
         assertEq(entries.length, 3);
         assertEq(entries[0].payload, abi.encodePacked(uint64(block.chainid), alice, bob, uint64(0), hex"00"));
-        assertEq(entries[1].payload, hex"1e");
+        assertEq(entries[1].payload, hex"000000011e");
         assertEq(
             entries[2].payload,
             abi.encodePacked(uint64(block.chainid), address(recipient), address(recipient), uint64(1), hex"1e")
@@ -420,7 +423,7 @@ contract DomainInputQueueTest is DomainTestBase {
         assertEq(abi.decode(logs[2].data, (uint256)), 2 * fee);
 
         // The withdrawal under way pays out what was held before it, not the two new fees.
-        uint256 newFees = hub.minSequencingFee(1) + fee;
+        uint256 newFees = hub.minSequencingFee(5) + fee;
         assertEq(hub.accruedFees(otherChainId), newFees);
         assertEq(address(hub).balance, newFees);
         assertEq(address(recipient).balance, 2 * fee - newFees);
@@ -447,8 +450,8 @@ contract DomainInputQueueTest is DomainTestBase {
         assertEq(entries.length, 4);
         assertEq(entries[0].kind, InputQueue.BLOCK);
         assertEq(entries[0].l1BlockNumber, 11);
-        assertEq(entries[1].payload, hex"11");
-        assertEq(entries[3].payload, hex"25");
+        assertEq(entries[1].payload, _sealed(hex"11"));
+        assertEq(entries[3].payload, _sealed(hex"25"));
         assertEq(_firstPeriod(CHAIN_ID), 2);
 
         // Skipping the checkpoint at 20 releases through 30.
@@ -459,7 +462,7 @@ contract DomainInputQueueTest is DomainTestBase {
         // The queue keeps working after it has been emptied.
         vm.roll(35);
         _sequence(hex"35");
-        assertEq(_inputs(CHAIN_ID)[0].payload, hex"35");
+        assertEq(_inputs(CHAIN_ID)[0].payload, _sealed(hex"35"));
         assertEq(_firstPeriod(CHAIN_ID), 4);
     }
 
@@ -541,7 +544,7 @@ contract DomainInputQueueTest is DomainTestBase {
         vm.expectRevert(
             abi.encodeWithSelector(IDomainHub.TooManyUnattestedPeriods.selector, uint64(6), uint64(3), uint8(3))
         );
-        hub.sequenceToDomain{value: _sequencingFee(1)}(otherChainId, hex"06");
+        hub.sequenceToDomain{value: _sequencingFee(5)}(otherChainId, _sealed(hex"06"));
         vm.expectRevert(
             abi.encodeWithSelector(IDomainHub.TooManyUnattestedPeriods.selector, uint64(6), uint64(3), uint8(3))
         );
@@ -590,7 +593,7 @@ contract DomainInputQueueTest is DomainTestBase {
             if (period > 3) _attestAt((period - 2) * CHECKPOINT_INTERVAL);
             QueueEntry[] memory inputs = _inputs(CHAIN_ID);
             assertEq(inputs.length, period > 2 ? 2 : 1);
-            assertEq(inputs[inputs.length - 1].payload, abi.encodePacked(period));
+            assertEq(inputs[inputs.length - 1].payload, _sealed(abi.encodePacked(period)));
         }
         assertEq(_firstPeriod(CHAIN_ID), 119);
     }
@@ -605,13 +608,13 @@ contract DomainInputQueueTest is DomainTestBase {
         _lapRing();
         // Nine L1 blocks with an input at the block size limit, then one input that takes
         // what is left: exactly full.
-        bytes memory large = new bytes((limit - 1) * InputQueue.CHUNK);
+        bytes memory large = new bytes((limit - 1) * InputQueue.CHUNK - 4);
         for (uint256 l1Block = 5; l1Block < 14; l1Block++) {
             vm.roll(l1Block);
             _sequence(large);
         }
         (uint64 head, uint64 tail) = _queueBounds(hub, CHAIN_ID);
-        bytes memory rest = new bytes((capacity - (head - tail) - BLOCK_WORDS - 1) * InputQueue.CHUNK);
+        bytes memory rest = new bytes((capacity - (head - tail) - BLOCK_WORDS - 1) * InputQueue.CHUNK - 4);
         rest[rest.length - 1] = 0x42;
         vm.roll(14);
         _sequence(rest);
@@ -621,8 +624,8 @@ contract DomainInputQueueTest is DomainTestBase {
         assertEq(_word(CHAIN_ID, DATA + capacity - 1), (uint256(1) << 248) | 0x42);
 
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(IDomainHub.InputQueueFull.selector, uint256(1), uint256(0)));
-        hub.sequenceToDomain{value: _sequencingFee(0)}(CHAIN_ID, "");
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.InputQueueFull.selector, uint256(2), uint256(0)));
+        hub.sequenceToDomain{value: _sequencingFee(4)}(CHAIN_ID, _sealed(""));
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.InputQueueFull.selector, uint256(3), uint256(0)));
         hub.sendL1Message{value: 1 ether}(CHAIN_ID, bob, hex"01");
@@ -630,7 +633,7 @@ contract DomainInputQueueTest is DomainTestBase {
         vm.roll(15);
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.InputQueueFull.selector, uint256(2), uint256(0)));
-        hub.sequenceToDomain{value: _sequencingFee(0)}(CHAIN_ID, "");
+        hub.sequenceToDomain{value: _sequencingFee(4)}(CHAIN_ID, _sealed(""));
 
         _attestAt(20);
         _sequence(hex"aa");
@@ -643,14 +646,14 @@ contract DomainInputQueueTest is DomainTestBase {
         vm.roll(2);
 
         // The block entry and then an entry that runs past the end of the ring.
-        bytes memory wrapping = _payload(100 * InputQueue.CHUNK + 7, 2);
+        bytes memory wrapping = _payload(100 * InputQueue.CHUNK + 3, 2);
         _sequence(wrapping);
         _sequence(hex"bb");
         QueueEntry[] memory entries = _entries(CHAIN_ID);
         assertEq(entries.length, 3);
         assertEq(entries[0].kind, InputQueue.BLOCK);
-        assertEq(entries[1].payload, wrapping);
-        assertEq(entries[2].payload, hex"bb");
+        assertEq(entries[1].payload, _sealed(wrapping));
+        assertEq(entries[2].payload, _sealed(hex"bb"));
 
         // The entries after the wrap landed at the start of the ring.
         (uint64 head,) = _queueBounds(hub, CHAIN_ID);
@@ -673,16 +676,17 @@ contract DomainInputQueueTest is DomainTestBase {
         assertEq(limit, InputQueue.CAPACITY / 10);
         uint256 fee = hub.minDeliveryFee(1);
 
-        // An input one word short of the limit, then a one-word input: the block is full.
+        // An input two words short of the limit, then the smallest transaction, of two words:
+        // the block is full.
         vm.roll(5);
-        _sequence(new bytes((limit - 2) * InputQueue.CHUNK));
+        _sequence(new bytes((limit - 3) * InputQueue.CHUNK - 4));
         _sequence("");
         assertEq(uint64(_word(CHAIN_ID, 0) >> 128), limit);
         (MessageLib.DomainMessage memory forwarded, bytes32 anchor) =
             _attestedSealedMessage(hub, SOURCE_CHAIN_ID, CHAIN_ID, 0, hex"01");
         vm.startPrank(alice);
-        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainBlockSizeLimitExceeded.selector, limit + 1, limit));
-        hub.sequenceToDomain{value: _sequencingFee(0)}(CHAIN_ID, "");
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainBlockSizeLimitExceeded.selector, limit + 2, limit));
+        hub.sequenceToDomain{value: _sequencingFee(4)}(CHAIN_ID, _sealed(""));
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainBlockSizeLimitExceeded.selector, limit + 3, limit));
         hub.sendL1Message{value: fee}(CHAIN_ID, bob, hex"01");
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainBlockSizeLimitExceeded.selector, limit + 2, limit));
@@ -692,11 +696,11 @@ contract DomainInputQueueTest is DomainTestBase {
         // The next L1 block starts over.
         vm.roll(6);
         _sequence("");
-        assertEq(uint64(_word(CHAIN_ID, 0) >> 128), 1);
+        assertEq(uint64(_word(CHAIN_ID, 0) >> 128), 2);
 
         // An input over the limit fits in no block.
         vm.roll(7);
-        bytes memory tooLarge = new bytes(limit * InputQueue.CHUNK);
+        bytes memory tooLarge = _sealed(new bytes(limit * InputQueue.CHUNK - 4));
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainBlockSizeLimitExceeded.selector, limit + 1, limit));
         hub.sequenceToDomain{value: _sequencingFee(tooLarge.length)}(CHAIN_ID, tooLarge);
@@ -725,8 +729,8 @@ contract DomainInputQueueTest is DomainTestBase {
         _sequence(payload);
         QueueEntry[] memory entries = _inputs(CHAIN_ID);
         assertEq(entries.length, 2);
-        assertEq(entries[0].payload, hex"c0ffee");
-        assertEq(entries[1].payload, payload);
+        assertEq(entries[0].payload, _sealed(hex"c0ffee"));
+        assertEq(entries[1].payload, _sealed(payload));
     }
 
     function test_primingIsBoundedByTheRingAndRegistration() public {
@@ -802,7 +806,7 @@ contract DomainInputQueueTest is DomainTestBase {
             _addresses(_keys(VALIDATOR_KEY)),
             1,
             address(this),
-            _encryptionPubKey(MODEL_CHAIN_ID),
+            _encryptionConfig(MODEL_CHAIN_ID),
             modelInterval,
             maxUnattestedPeriods
         );
@@ -847,6 +851,7 @@ contract DomainInputQueueTest is DomainTestBase {
         bool stalled = modelFirstBlock < modelBlocks.length
             && _modelPeriod(block.number) - _modelPeriod(modelBlocks[modelFirstBlock]) >= maxUnattestedPeriods;
         uint64 nonce = uint64(hub.l1MessageCounts(MODEL_CHAIN_ID));
+        if (kind < 2) data = _sealed(data);
         uint256 fee = kind < 2 ? _sequencingFee(data.length) : hub.minDeliveryFee(data.length);
         bytes memory payload = data;
         if (kind == 2) payload = abi.encodePacked(uint64(block.chainid), alice, bob, nonce, data);

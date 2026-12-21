@@ -13,7 +13,7 @@ import {IDomainHub} from "../interfaces/IDomain.sol";
 ///                   bits cleared
 ///   base + 0        latest block: `gasSold(64) | inputWords(64) | l1BlockNumber(64) | domainBlockNumber(64)`
 ///   base + 1        queue state: `messageCount(64) | firstPeriod(64) | tail(64) | head(64)`
-///   base + 2        config: `zero(184) | maxUnattestedPeriods(8) | checkpointInterval(64)`
+///   base + 2        config: `zero(152) | activeKeyId(32) | maxUnattestedPeriods(8) | checkpointInterval(64)`
 ///   base + 3..52    checkpoint table: `zero(128) | period(64) | position(64)`, the item of
 ///                   period `p` at `base + 3 + p % 50`
 ///   base + 53..127  unused
@@ -128,12 +128,18 @@ library InputQueue {
         return load(queue, CONFIG);
     }
 
-    function storeConfig(uint256 queue, uint64 checkpointInterval, uint8 maxUnattestedPeriods)
+    function storeConfig(uint256 queue, uint64 checkpointInterval, uint8 maxUnattestedPeriods, uint32 activeKeyId_)
         internal
         returns (uint256 config)
     {
-        config = (uint256(maxUnattestedPeriods) << 64) | checkpointInterval;
+        config = (uint256(activeKeyId_) << 72) | (uint256(maxUnattestedPeriods) << 64) | checkpointInterval;
         store(queue, CONFIG, config);
+    }
+
+    /// @dev ID of the encryption config sequenced transactions must be sealed to.
+    function activeKeyId(uint256 config) internal pure returns (uint32) {
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint32(config >> 72);
     }
 
     function unpackConfig(uint256 config)

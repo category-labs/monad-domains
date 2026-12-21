@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity ^0.8.24;
 
+import {EncryptionConfig, EncryptionScheme} from "./EncryptionConfig.sol";
+
 /// @notice Canonical encoding of cross-domain messages and of the token bridge payload
 /// carried inside them, shared by the hub, the spoke and both bridges.
 library MessageLib {
@@ -9,7 +11,7 @@ library MessageLib {
     /// The destination selects L1 execution or domain forwarding, and with it the envelope's shape.
     /// Bound for the L1, `from`, `to` and `data` are the sender, target and payload of the callback.
     /// Bound for another domain, `from`, `to` and `salt` are zero and `data` is
-    /// `encodePlaintext(from, to, data)` sealed to that domain's encryption public key.
+    /// `encodePlaintext(from, to, data)` sealed to that domain's encryption config.
     struct DomainMessage {
         uint64 sourceChainId;
         uint64 destinationChainId;
@@ -99,7 +101,7 @@ library MessageLib {
     }
 
     /// @notice First word of the hub's allowlist update message to a spoke. Above every chain id,
-    /// so the payload cannot be read as an encryption public key message, which starts with one.
+    /// so the payload cannot be read as an encryption config message, which starts with one.
     uint256 internal constant ALLOWLIST_UPDATE_TAG = 1 << 64;
 
     /// @notice The allowlists a domain's validators maintain on its spoke: the accounts whose
@@ -124,23 +126,24 @@ library MessageLib {
         address[] removed;
     }
 
-    /// @notice Encodes the payload of the hub's encryption public key message to a spoke: the
-    /// domain a key belongs to and the key.
-    function encodeEncryptionPubKey(uint64 domainChainId, bytes32 encryptionPubKey)
+    /// @notice Encodes the payload of the hub's encryption config message to a spoke: the domain
+    /// the config belongs to, the config's key ID and the config.
+    function encodeEncryptionConfig(uint64 domainChainId, uint32 keyId, EncryptionConfig memory config)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encode(domainChainId, encryptionPubKey);
+        return abi.encode(domainChainId, keyId, config.scheme, config.publicKey);
     }
 
-    /// @notice Decodes a payload produced by `encodeEncryptionPubKey`.
-    function decodeEncryptionPubKey(bytes memory data)
+    /// @notice Decodes a payload produced by `encodeEncryptionConfig`.
+    function decodeEncryptionConfig(bytes memory data)
         internal
         pure
-        returns (uint64 domainChainId, bytes32 encryptionPubKey)
+        returns (uint64 domainChainId, uint32 keyId, EncryptionConfig memory config)
     {
-        (domainChainId, encryptionPubKey) = abi.decode(data, (uint64, bytes32));
+        (domainChainId, keyId, config.scheme, config.publicKey) =
+            abi.decode(data, (uint64, uint32, EncryptionScheme, bytes));
     }
 
     /// @notice Encodes the payload of the hub's allowlist update message to a spoke.

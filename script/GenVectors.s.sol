@@ -5,6 +5,7 @@ import {Script, console} from "forge-std/Script.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {InputQueue} from "../src/libraries/InputQueue.sol";
 import {MessageLib} from "../src/libraries/MessageLib.sol";
+import {EncryptionConfig, EncryptionScheme} from "../src/libraries/EncryptionConfig.sol";
 import {MerkleTreeLib} from "../test/helpers/MerkleTreeLib.sol";
 import {DomainHub} from "../src/DomainHub.sol";
 
@@ -93,9 +94,22 @@ contract GenVectors is Script {
         console.log("keccak256(encodePlaintext(0x1000, 0x2000, 0x1234))");
         console.logBytes32(keccak256(MessageLib.encodePlaintext(address(0x1000), address(0x2000), hex"1234")));
 
-        // Payload of the hub's encryption public key message.
-        console.log("keccak256(encodeEncryptionPubKey(8888, keccak256('encryption public key')))");
-        console.logBytes32(keccak256(MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"))));
+        // Payload of the hub's encryption config message.
+        console.log(
+            "keccak256(encodeEncryptionConfig(8888, 2, (HPKE_X25519_HKDF_SHA256_AES_128_GCM, keccak256('encryption public key'))))"
+        );
+        console.logBytes32(
+            keccak256(
+                MessageLib.encodeEncryptionConfig(
+                    8888,
+                    2,
+                    EncryptionConfig({
+                        scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM,
+                        publicKey: abi.encodePacked(keccak256("encryption public key"))
+                    })
+                )
+            )
+        );
 
         // Payload and EIP-712 digest of an allowlist update.
         address[] memory added = new address[](2);

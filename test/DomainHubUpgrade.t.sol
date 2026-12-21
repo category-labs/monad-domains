@@ -129,7 +129,7 @@ contract DomainHubUpgradeTest is DomainTestBase {
         hub.upgradeToAndCall(next, "");
         // The hub itself keeps working.
         vm.prank(alice);
-        hub.sequenceToDomain{value: _sequencingFee(3)}(CHAIN_ID, hex"010203");
+        hub.sequenceToDomain{value: _sequencingFee(7)}(CHAIN_ID, _sealed(hex"010203"));
     }
 
     function test_implementationCannotBeUpgradedDirectly() public {
@@ -167,14 +167,14 @@ contract DomainHubUpgradeTest is DomainTestBase {
 
     function test_upgradeKeepsRegistrationsStateAndInputQueue() public {
         vm.startPrank(alice);
-        hub.sequenceToDomain{value: _sequencingFee(64)}(CHAIN_ID, new bytes(64));
+        hub.sequenceToDomain{value: _sequencingFee(68)}(CHAIN_ID, _sealed(new bytes(64)));
         hub.sendL1Message{value: DELIVERY_FEE}(CHAIN_ID, bob, hex"c0ffee");
         vm.stopPrank();
         bytes32 root = keccak256("block hash");
         bytes32 anchor = keccak256("anchor");
         _attest(hub, CHAIN_ID, 100, root, anchor, _keys(VALIDATOR_KEY));
         vm.prank(alice);
-        hub.sequenceToDomain{value: _sequencingFee(3)}(CHAIN_ID, hex"010203");
+        hub.sequenceToDomain{value: _sequencingFee(7)}(CHAIN_ID, _sealed(hex"010203"));
         _updateAllowlist();
 
         (uint64 head, uint64 tail) = _queueBounds(hub, CHAIN_ID);
@@ -192,6 +192,7 @@ contract DomainHubUpgradeTest is DomainTestBase {
         assertEq(hub.quorums(CHAIN_ID), 1);
         assertEq(hub.feeRecipients(CHAIN_ID), address(this));
         assertEq(hub.checkpointIntervals(CHAIN_ID), CHECKPOINT_INTERVAL);
+        assertEq(hub.encryptionConfigs(CHAIN_ID, KEY_ID).publicKey, _encryptionConfig(CHAIN_ID).publicKey);
         assertEq(hub.blockHashes(CHAIN_ID), root);
         assertTrue(hub.domainAnchors(CHAIN_ID, anchor));
         assertEq(hub.stateNonces(CHAIN_ID), 1);

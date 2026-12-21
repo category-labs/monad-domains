@@ -8,6 +8,8 @@ import {
   http,
   isAddress,
   isHex,
+  parseAbi,
+  parseEventLogs,
   size,
   zeroAddress,
   type Address,
@@ -16,8 +18,12 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { loadArtifact } from "./artifacts.js";
 import { DOMAIN_SPOKE, fetchL1Chain } from "./chain.js";
-import { encryptTransaction } from "./encryption.js";
+import { encryptTransaction, EncryptionScheme, type EncryptionConfig } from "./encryption.js";
 import { domainFeeCaps, HUB_INPUT_GAS_HEADROOM, readDomainGasPrice } from "./sequence.js";
+
+const HUB_REGISTRATION_ABI = parseAbi([
+  "event EncryptionConfigRegistered(uint64 indexed domainChainId, uint32 keyId, (uint8 scheme, bytes publicKey) config)",
+]);
 
 export interface SetupConfig {
   /** L1 RPC endpoint. */
@@ -64,11 +70,12 @@ export interface SetupConfig {
   /** Gas limit for each seeded domain creation transaction, paid for on the L1. Default 5_000_000. */
   domainGas?: bigint;
   /**
-   * Domain encryption public key (32-byte X25519 public key). Published on the hub at
-   * registration so senders can read it, and used here to pass the seeded creation
-   * transactions to `sequenceToDomain` as HPKE ciphertext, which the domain execution client
-   * decrypts before executing. Required by the execution client, which is started with the
-   * domain's receiver key (`monad-domain --domain <id> <key.pem>`) and drops plaintext.
+   * Domain encryption public key (32-byte X25519 public key). Registered on the hub as the
+   * domain's first encryption config, under the `HPKE_X25519_HKDF_SHA256_AES_128_GCM` scheme, so
+   * senders can read it, and used here to pass the seeded creation transactions to
+   * `sequenceToDomain` as HPKE ciphertext, which the domain execution client decrypts before
+   * executing. Required by the execution client, which is started with the domain's receiver key
+   * (`monad-domain --domain <id> <key.pem>`) and drops plaintext.
    */
   encryptionPubKey?: Hex;
 }
@@ -225,18 +232,38 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     address: hub,
     abi: hubArt.abi,
     functionName: "registerDomain",
-    args: [salt, validators, quorum, feeRecipient, encryptionPubKey, checkpointInterval, maxUnattestedPeriods],
+    args: [
+      salt,
+      validators,
+      quorum,
+      feeRecipient,
+      { scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM, publicKey: encryptionPubKey },
+      checkpointInterval,
+      maxUnattestedPeriods,
+    ],
   } as const;
   // The estimate depends on the L1 block the call lands in, as for every call that records an input.
-  await confirm(
+  const registrationReceipt = await confirm(
     await wallet.writeContract({
       ...registration,
       gas: (await publicClient.estimateContractGas(registration)) + HUB_INPUT_GAS_HEADROOM,
     }),
   );
+  // The registration's own event names the config the hub made active and its key ID.
+  const [configLog] = parseEventLogs({
+    abi: HUB_REGISTRATION_ABI,
+    eventName: "EncryptionConfigRegistered",
+    logs: registrationReceipt.logs,
+  });
+  if (!configLog) throw new Error(`setup: hub ${hub} registered the domain without an encryption config`);
+  const encryptionConfig: EncryptionConfig = {
+    keyId: configLog.args.keyId,
+    scheme: configLog.args.config.scheme,
+    publicKey: configLog.args.config.publicKey,
+  };
   console.log(
     `  registered chain ${domainChainId} (quorum ${quorum} of ${validators.length}, fee recipient ${feeRecipient}, ` +
-      `checkpoint interval ${checkpointInterval}, at most ${maxUnattestedPeriods} unattested periods, encryption public key ${encryptionPubKey ? "published" : "none"})`,
+      `checkpoint interval ${checkpointInterval}, at most ${maxUnattestedPeriods} unattested periods, encryption key ID ${encryptionConfig.keyId})`,
   );
 
   // 2. Deploy the L1 bridge (admin becomes owner).
@@ -285,13 +312,11 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     }),
   });
 
-  // 5. Sequence them through the hub (policy before bridge). With an encryption public key
-  // the hub records the HPKE ciphertext of each creation; the execution client decrypts it.
+  // 5. Sequence them through the hub (policy before bridge). The hub records the ciphertext of
+  // each creation under the domain's active encryption config; the execution client decrypts it.
   const sequencingFee = domainGas * domainGasPrice;
   const sequenceSeedTransaction = async (rawTransaction: Hex): Promise<Hex> => {
-    const rlpTx = encryptionPubKey
-      ? await encryptTransaction(encryptionPubKey, domainChainId, rawTransaction)
-      : rawTransaction;
+    const rlpTx = await encryptTransaction(encryptionConfig, domainChainId, rawTransaction);
     const request = {
       account: admin,
       address: hub,

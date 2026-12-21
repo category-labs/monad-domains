@@ -5,6 +5,7 @@ export {
   HUB_INPUT_GAS_HEADROOM,
   prepareDomainTransaction,
   readDomainGasPrice,
+  readEncryptionConfig,
   sendDomainTransaction,
   sequenceToDomain,
   sequenceTransaction,
@@ -32,9 +33,11 @@ export {
 } from "./chain.js";
 export {
   EncryptionError,
+  EncryptionScheme,
   decryptTransaction,
   encryptTransaction,
   generateEncryptionKeyPair,
+  type EncryptionConfig,
   type EncryptionKeyPair,
 } from "./encryption.js";
 export {
@@ -50,13 +53,13 @@ export {
   decodeDomainMessage,
   decodePlaintext,
   decodeTransfer,
-  decodeEncryptionPubKey,
+  decodeEncryptionConfig,
   decodeAllowlistUpdate,
   domainDeliveryEnvelope,
   encodeDomainMessage,
   encodePlaintext,
   encodeTransfer,
-  encodeEncryptionPubKey,
+  encodeEncryptionConfig,
   encodeAllowlistUpdate,
   hashDomainMessage,
   hashMessage,

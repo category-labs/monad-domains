@@ -23,15 +23,16 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { domainTransportFor, fetchL1Chain } from "./chain.js";
-import { encryptTransaction } from "./encryption.js";
+import { encryptTransaction, type EncryptionConfig } from "./encryption.js";
 
 const HUB_SEQUENCING_ABI = parseAbi([
   "function DOMAIN_GAS_PRICE() view returns (uint256)",
   "function minSequencingFee(uint256 payloadLength) pure returns (uint256)",
   "function sequenceToDomain(uint64 domainChainId, bytes rlpTx) payable",
-  "function encryptionPubKeys(uint64 domainChainId) view returns (bytes)",
+  "function activeEncryptionConfig(uint64 domainChainId) view returns (uint32 keyId, (uint8 scheme, bytes publicKey) config)",
   "event DomainTransactionSequenced(uint64 indexed domainChainId, bytes rlpTx, uint256 fee)",
   "error DomainNotRegistered(uint64 domainChainId)",
+  "error InactiveEncryptionKey(uint32 activeKeyId)",
   "error SequencingFeeTooLow(uint256 minFee)",
   "error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit)",
   "error DomainBlockSizeLimitExceeded(uint256 words, uint256 limit)",
@@ -159,8 +160,8 @@ export interface SequenceToDomainParameters {
   domainChainId: bigint;
   /** The signed domain transaction, as `signTransaction` returns it. */
   rawTransaction: Hex;
-  /** Domain encryption public key. Default: the key the domain registered on the hub. A missing key is an error. */
-  encryptionPubKey?: Hex;
+  /** Encryption config to seal to. Default: the domain's active config on the hub, the only one it sequences under. */
+  encryptionConfig?: EncryptionConfig;
   /** The most the L1 fee may be, in wei: a higher fee is refused. Default: no limit. */
   maxFee?: bigint;
 }
@@ -174,39 +175,46 @@ export interface SequenceToDomainReturnType {
   fee: bigint;
 }
 
-async function readEncryptionPubKey(l1: PublicClient, hub: Address, domainChainId: bigint) {
-  let encryptionPubKey: Hex;
+/**
+ * Reads the domain's active encryption config from the hub: the one transactions must be sealed
+ * to. Refuses a domain that has none, which is one the hub has not registered.
+ */
+export async function readEncryptionConfig(
+  l1: PublicClient,
+  hub: Address,
+  domainChainId: bigint,
+): Promise<EncryptionConfig> {
+  let keyId: number;
+  let config: { scheme: number; publicKey: Hex };
   try {
-    encryptionPubKey = await l1.readContract({
+    [keyId, config] = await l1.readContract({
       address: hub,
       abi: HUB_SEQUENCING_ABI,
-      functionName: "encryptionPubKeys",
+      functionName: "activeEncryptionConfig",
       args: [domainChainId],
     });
   } catch (error) {
     throw new Error(
-      `sequence: could not read the domain's encryption public key from hub ${hub}; pass encryptionPubKey explicitly ` +
+      `sequence: could not read the domain's encryption config from hub ${hub}; pass encryptionConfig explicitly ` +
         `(${error instanceof Error ? error.message.split("\n")[0] : String(error)})`,
     );
   }
-  if (encryptionPubKey === "0x") {
-    throw new Error(
-      "sequence: domain has no encryption public key; register one before submitting private transactions",
-    );
+  if (keyId === 0) {
+    throw new Error(`sequence: domain ${domainChainId} has no encryption config on hub ${hub}; is it registered?`);
   }
-  return encryptionPubKey;
+  return { keyId, scheme: config.scheme, publicKey: config.publicKey };
 }
 
 interface Sequencing {
   /** The wallet's account, which pays the fee. */
   account: Account;
   domainGasPrice: bigint;
-  encryptionPubKey: Hex;
+  encryptionConfig: EncryptionConfig;
 }
 
 /**
  * What sequencing takes besides the signed transaction. Refuses a wallet that has no account or
- * is not on the hub's chain, and a domain without an encryption public key.
+ * is not on the hub's chain, and a domain without an encryption config.
  */
 async function prepareSequencing(
   parameters: Omit<SequenceToDomainParameters, "rawTransaction" | "maxFee">,
@@ -224,13 +232,13 @@ async function prepareSequencing(
   if (walletChainId !== l1ChainId) {
     throw new Error(`sequence: the wallet is on chain ${walletChainId}, not the hub's chain ${l1ChainId}`);
   }
-  const encryptionPubKey = parameters.encryptionPubKey ?? (await readEncryptionPubKey(l1, hub, domainChainId));
-  return { account, domainGasPrice, encryptionPubKey };
+  const encryptionConfig = parameters.encryptionConfig ?? (await readEncryptionConfig(l1, hub, domainChainId));
+  return { account, domainGasPrice, encryptionConfig };
 }
 
 async function sequenceSigned(
   parameters: SequenceToDomainParameters,
-  { account, domainGasPrice, encryptionPubKey }: Sequencing,
+  { account, domainGasPrice, encryptionConfig }: Sequencing,
 ): Promise<SequenceToDomainReturnType> {
   const { l1, wallet, hub, domainChainId, rawTransaction, maxFee } = parameters;
 
@@ -252,7 +260,7 @@ async function sequenceSigned(
     );
   }
 
-  const rlpTx = await encryptTransaction(encryptionPubKey, domainChainId, rawTransaction);
+  const rlpTx = await encryptTransaction(encryptionConfig, domainChainId, rawTransaction);
   const minimumFee = await l1.readContract({
     address: hub,
     abi: HUB_SEQUENCING_ABI,
@@ -278,7 +286,7 @@ async function sequenceSigned(
 }
 
 /**
- * Encrypts a signed domain transaction to the domain's encryption public key and hands it to
+ * Encrypts a signed domain transaction to the domain's active encryption config and hands it to
  * `DomainHub.sequenceToDomain`, with the fee that buys its gas limit. Returns once the L1
  * transaction is submitted: the domain executes the transaction in the block it derives from
  * the L1 block that includes it. Refuses a transaction the domain would drop or fail, and a
@@ -293,8 +301,8 @@ export type SendDomainTransactionParameters = UnionOmit<PrepareDomainTransaction
   account: LocalAccount;
   /** L1 wallet that submits `sequenceToDomain` and pays its fee. */
   wallet: WalletClient;
-  /** Domain encryption public key. Default: the key the domain registered on the hub. */
-  encryptionPubKey?: Hex;
+  /** Encryption config to seal to. Default: the domain's active config on the hub. */
+  encryptionConfig?: EncryptionConfig;
   /** The most the L1 fee may be, in wei: a higher fee is refused. Default: no limit, whatever the gas estimate. */
   maxFee?: bigint;
 };
@@ -307,7 +315,7 @@ export interface SendDomainTransactionReturnType extends SequenceToDomainReturnT
 /**
  * Sends a domain transaction in one call: prepares it (`prepareDomainTransaction`), signs it
  * with `account` and sequences it through the hub from `wallet` (`sequenceToDomain`). The
- * account signs only after the wallet and the domain's encryption public key have passed
+ * account signs only after the wallet and the domain's encryption config have passed
  * `sequenceToDomain`'s checks.
  */
 export async function sendDomainTransaction(
@@ -369,11 +377,10 @@ export interface SequenceConfig {
   /** If set, the sender's current domain nonce is read from this domain RPC, as the sender. */
   domainRpcUrl?: string;
   /**
-   * Domain encryption public key (32-byte X25519 public key). The signed transaction is
-   * HPKE-encrypted to it before sequencing. When omitted, the key the domain published on the
-   * hub is used. A missing key is an error.
+   * Encryption config the signed transaction is sealed to before sequencing. When omitted, the
+   * domain's active config on the hub is used. A domain without one is an error.
    */
-  encryptionPubKey?: Hex;
+  encryptionConfig?: EncryptionConfig;
 }
 
 export interface SequenceResult {
@@ -429,7 +436,7 @@ export async function sequenceTransaction(config: SequenceConfig): Promise<Seque
     to,
     data,
     gas,
-    encryptionPubKey: config.encryptionPubKey,
+    encryptionConfig: config.encryptionConfig,
     ...nonceSource,
   });
   const receipt = await l1.waitForTransactionReceipt({ hash: sent.l1TxHash });
