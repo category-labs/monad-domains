@@ -94,11 +94,11 @@ Two kinds of payload are sealed to a domain's encryption public key: the transac
 | KDF | HKDF-SHA256 |
 | AEAD | AES-128-GCM |
 | info | empty |
-| Associated data | `abi.encode("monad-transaction-encryption-v1", uint64 domainChainId)` for a sequenced transaction |
+| Associated data | `abi.encode("monad-transaction-encryption-v1", uint64 domainChainId, uint32 keyId)` for a sequenced transaction |
 
-**Payload.** `rlpTx = enc[32] || ciphertext || tag[16]`, where `enc` is the sender's ephemeral X25519 public key. The sealed plaintext is `0x01 || signed EIP-2718 transaction`; the client checks and strips the frame byte only after the tag verifies. The profile is fixed, so the payload carries no version, scheme or key tag.
+**Payload.** Both kinds have one format: `keyId[4] || enc[32] || ciphertext || tag[16]`. `keyId` is the big-endian ID of the key the payload is sealed to, and names that key and the scheme the bytes after it follow. A domain's registered key is key 1, under the profile above; a payload that carries any other key ID does not open. `enc` is the sender's ephemeral X25519 public key. The sealed plaintext is the signed EIP-2718 transaction, or the plaintext of the message. Neither is ever empty, so a payload that seals an empty plaintext is dropped whether or not an implementation opens it.
 
-**Messages between domains.** The source domain's client seals them, in the encryption precompile at `0x…1a7e` that the spoke calls with the destination, its source nonce and the plaintext `abi.encode(address sender, address target, bytes payload)`. The precompile reads the destination's key from the spoke's `encryptionPubKeys` mapping (storage slot 7, one 32-byte word per domain) and binds the source domain, the destination and the source nonce as associated data, so a ciphertext opens only as that message. Every replica must compute the same ciphertext, so the randomness is derived rather than drawn: from the domain's secret seed, the caller, the destination key, the associated data and the whole plaintext. Leaving out the caller would let any contract reproduce a recorded ciphertext and confirm a guess of what it seals.
+**Messages between domains.** The source domain's client seals them, in the encryption precompile at `0x…1a7e` that the spoke calls with the destination, its source nonce and the plaintext `abi.encode(address sender, address target, bytes payload)`. The precompile reads the destination's key from the spoke's `encryptionPubKeys` mapping (storage slot 7, one 32-byte word per domain) and binds the source domain, the destination, the source nonce and the key ID as associated data, `abi.encode("monad-cross-domain-encryption-v1", uint64 sourceChainId, uint64 destinationChainId, uint256 sourceNonce, uint32 keyId)`, so a ciphertext opens only as that message. Every replica must compute the same ciphertext, so the randomness is derived rather than drawn: from the domain's secret seed, the caller, the destination key, the associated data and the whole plaintext. Leaving out the caller would let any contract reproduce a recorded ciphertext and confirm a guess of what it seals.
 
 ## Deriving domain blocks
 
@@ -127,7 +127,7 @@ A dropped transaction leaves nothing in the block. Stateful failures (bad nonce,
 | data | `relayL1Message(message)`, with the envelope `(sourceChainId, destinationChainId, from, to, data, nonce)` the hub recorded; the destination is the domain's chain ID |
 | signature | the L1 system sender's key, which is public by design, with RFC 6979 nonces, so the sender recovers to `SYSTEM_RELAYER` and every client derives the same bytes |
 
-An `EncryptedMessageRecorded` event becomes the same transaction once opened. The client opens the ciphertext under the domain key, with the event's source chain, its own chain ID and the event's source nonce as associated data, and takes `from`, `to` and `data` from the plaintext `abi.encode(address sender, address target, bytes payload)`. A message that does not open is dropped, and its nonce is never delivered.
+An `EncryptedMessageRecorded` event becomes the same transaction once opened. The client opens the ciphertext under the domain key, with the event's source chain, its own chain ID, the event's source nonce and the ciphertext's key ID as associated data, and takes `from`, `to` and `data` from the plaintext `abi.encode(address sender, address target, bytes payload)`. A message that does not open is dropped, and its nonce is never delivered.
 
 **Derived block.** Derivation hands execution the transactions, in order, and the fields below. A derived block has no header, hash or encoding of its own: the only header of a domain block is the one execution produces, and how a client stores blocks is its own.
 

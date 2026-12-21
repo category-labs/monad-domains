@@ -84,9 +84,10 @@ client — the holder of the encryption secret key — decrypts before executing
 implements the fixed RFC 9180 Base-mode profile the client expects:
 
 - KEM `DHKEM(X25519, HKDF-SHA256)`, KDF `HKDF-SHA256`, AEAD `AES-128-GCM`
-- empty `info`, associated data = `abi.encode("monad-transaction-encryption-v1", uint64 domainChainId)`
-- payload = `enc[32] || AEAD(0x01 || signed_transaction)`; the domain still indexes the
-  transaction by the hash of its plaintext bytes
+- empty `info`, associated data = `abi.encode("monad-transaction-encryption-v1", uint64 domainChainId, uint32 keyId)`
+- payload = `keyId[4] || enc[32] || AEAD(signed_transaction)`, where `keyId` is 1, the ID of the
+  domain's registered key; the domain still indexes the transaction by the hash of its plaintext
+  bytes
 
 The execution client and senders must use the exact same associated data.
 

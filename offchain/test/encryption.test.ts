@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { bytesToHex, hexToBytes, parseTransaction, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
+  ENCRYPTION_KEY_ID,
   EncryptionError,
   decryptTransaction,
   encryptTransaction,
@@ -25,14 +26,15 @@ const DOMAIN_CHAIN_ID = 85679n;
 const TO = "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF" as const;
 
 // Fixtures of the execution client's HPKE tests: its key file (secret key 0x11 * 32), and the
-// transaction `0x02c0` sealed to it for CLIENT_DOMAIN by an independent HPKE implementation.
+// transaction `0x02c0` sealed to it as key 1 for CLIENT_DOMAIN by an independent HPKE
+// implementation.
 const CLIENT_KEY_PEM = `-----BEGIN PRIVATE KEY-----
 MC4CAQAwBQYDK2VuBCIEIBERERERERERERERERERERERERERERERERERERERERER
 -----END PRIVATE KEY-----
 `;
 const CLIENT_DOMAIN = 0x510000004eafn;
 const CLIENT_PAYLOAD =
-  "0xa04588b74683334f6e7670db45cca1288fc2c1499d78715d9456f5d99261a823a3c6898d05630de04949dbf70f2e544a52814e" as Hex;
+  "0x00000001a04588b74683334f6e7670db45cca1288fc2c1499d78715d9456f5d99261a823a0048a1362fed51f6a6b0ccfe918d11aaa11" as Hex;
 
 /** A realistic domain transaction: signed, EIP-1559, gasless (fees prepaid on the L1). */
 async function signDomainTransaction(nonce = 42): Promise<Hex> {
@@ -129,6 +131,17 @@ test("a transaction opens only in the domain it was sealed for", async () => {
   await expectDecryptionFailure(decryptTransaction(secretKey, DOMAIN_CHAIN_ID + 1n, ciphertext));
 });
 
+test("a ciphertext with another key ID, or without one, is rejected", async () => {
+  const { publicKey, secretKey } = await generateEncryptionKeyPair();
+  const ciphertext = hexToBytes(await encryptTransaction(publicKey, DOMAIN_CHAIN_ID, await signDomainTransaction()));
+
+  const otherKey = Uint8Array.from(ciphertext);
+  new DataView(otherKey.buffer).setUint32(0, ENCRYPTION_KEY_ID + 1);
+  await expectDecryptionFailure(decryptTransaction(secretKey, DOMAIN_CHAIN_ID, bytesToHex(otherKey)));
+
+  await expectDecryptionFailure(decryptTransaction(secretKey, DOMAIN_CHAIN_ID, bytesToHex(ciphertext.subarray(4))));
+});
+
 test("a plaintext transaction is rejected as a ciphertext", async () => {
   const { secretKey } = await generateEncryptionKeyPair();
   await expectDecryptionFailure(decryptTransaction(secretKey, DOMAIN_CHAIN_ID, await signDomainTransaction()));
@@ -150,9 +163,10 @@ test("the wire format matches the domain encryption profile", async () => {
   const rawTransaction = await signDomainTransaction();
   const ciphertext = hexToBytes(await encryptTransaction(publicKey, DOMAIN_CHAIN_ID, rawTransaction));
 
-  // enc[32] || AEAD(0x01 || rawTransaction): a 32-byte encapsulated key, then the AEAD output
-  // (16-byte tag) over the version-framed transaction.
-  assert.equal(ciphertext.length, 32 + 1 + hexToBytes(rawTransaction).length + 16);
+  // keyId[4] || enc[32] || AEAD(rawTransaction): the big-endian key ID, a 32-byte encapsulated
+  // key, then the AEAD output (16-byte tag) over the transaction.
+  assert.equal(ciphertext.length, 4 + 32 + hexToBytes(rawTransaction).length + 16);
+  assert.equal(new DataView(ciphertext.buffer).getUint32(0), ENCRYPTION_KEY_ID);
 
   // The same decrypt opens what the execution client opens, which pins the whole profile.
   assert.equal(
