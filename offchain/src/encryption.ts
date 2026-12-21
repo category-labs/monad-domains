@@ -3,8 +3,8 @@ import { bytesToHex, encodeAbiParameters, hexToBytes, type Hex } from "viem";
 
 /**
  * HPKE (RFC 9180, Base mode) encryption of domain transactions to a domain's encryption public key, with
- * empty `info`. Ciphertext format: `enc[32] || AEAD(0x01 || plaintext)`. Domain -> domain
- * messages are sealed on chain by the encryption precompile.
+ * empty `info`. Ciphertext format: `keyId[4] || enc[32] || AEAD(plaintext)`. Domain -> domain
+ * messages are sealed on chain by the encryption precompile, in the same format.
  */
 
 const suite = new CipherSuite({
@@ -20,21 +20,23 @@ const SECRET_KEY_SIZE = 32;
 /** AES-128-GCM authentication tag. */
 const TAG_SIZE = 16;
 
-/**
- * Version byte sealed ahead of the message. OpenSSL rejects a zero-length HPKE plaintext, so
- * every implementation of this profile encrypts `0x01 || message`; the byte is checked and
- * stripped only after the AEAD tag has verified.
- */
-const FRAME_VERSION = 0x01;
+/** Key ID that leads every ciphertext, big-endian. */
+const KEY_ID_SIZE = 4;
+
+/** ID of the key a ciphertext is sealed to, which also names its encryption scheme. A domain's registered key is key 1. */
+export const ENCRYPTION_KEY_ID = 1;
 
 /**
  * Associated data of a sequenced transaction: `abi.encode("monad-transaction-encryption-v1",
- * uint64 domainChainId)`, so a ciphertext opens only as a transaction of the domain it was
- * sealed for.
+ * uint64 domainChainId, uint32 keyId)`, so a ciphertext opens only as a transaction of the domain
+ * it was sealed for, under the key ID it carries.
  */
 function transactionAssociatedData(domainChainId: bigint): Uint8Array {
   return hexToBytes(
-    encodeAbiParameters([{ type: "string" }, { type: "uint64" }], ["monad-transaction-encryption-v1", domainChainId]),
+    encodeAbiParameters(
+      [{ type: "string" }, { type: "uint64" }, { type: "uint32" }],
+      ["monad-transaction-encryption-v1", domainChainId, ENCRYPTION_KEY_ID],
+    ),
   );
 }
 
@@ -66,7 +68,7 @@ export async function generateEncryptionKeyPair(): Promise<EncryptionKeyPair> {
   };
 }
 
-/** Encrypts `0x01 || plaintext` to the encryption public key and returns `enc[32] || aead_output`. */
+/** Encrypts `plaintext` to the encryption public key and returns `keyId[4] || enc[32] || aead_output`. */
 async function encrypt(encryptionPubKey: Hex, plaintext: Uint8Array, aad: Uint8Array): Promise<Hex> {
   const publicKeyBytes = hexToBytes(encryptionPubKey);
   if (publicKeyBytes.length !== PUBLIC_KEY_SIZE) {
@@ -74,56 +76,42 @@ async function encrypt(encryptionPubKey: Hex, plaintext: Uint8Array, aad: Uint8A
   }
   const recipientPublicKey = await suite.kem.deserializePublicKey(publicKeyBytes);
 
-  const framed = new Uint8Array(plaintext.length + 1);
-  framed[0] = FRAME_VERSION;
-  framed.set(plaintext, 1);
+  // A low-order point yields an all-zero shared secret, which X25519 rejects.
+  const { enc, ct } = await suite.seal({ recipientPublicKey }, plaintext, aad).catch(() => {
+    throw new EncryptionError("encryption public key is not a valid X25519 public key");
+  });
 
-  try {
-    // A low-order point yields an all-zero shared secret, which X25519 rejects.
-    const { enc, ct } = await suite.seal({ recipientPublicKey }, framed, aad).catch(() => {
-      throw new EncryptionError("encryption public key is not a valid X25519 public key");
-    });
-
-    const ciphertext = new Uint8Array(enc.byteLength + ct.byteLength);
-    ciphertext.set(new Uint8Array(enc), 0);
-    ciphertext.set(new Uint8Array(ct), enc.byteLength);
-    return bytesToHex(ciphertext);
-  } finally {
-    framed.fill(0);
-  }
+  const ciphertext = new Uint8Array(KEY_ID_SIZE + enc.byteLength + ct.byteLength);
+  new DataView(ciphertext.buffer).setUint32(0, ENCRYPTION_KEY_ID);
+  ciphertext.set(new Uint8Array(enc), KEY_ID_SIZE);
+  ciphertext.set(new Uint8Array(ct), KEY_ID_SIZE + enc.byteLength);
+  return bytesToHex(ciphertext);
 }
 
 /**
- * Authenticates and decrypts one encrypted payload, returning the frame-stripped plaintext.
- * The caller must wipe the returned buffer once done with it. Throws on any failure; the
- * public wrapper collapses every cause into one opaque error.
+ * Authenticates and decrypts one encrypted payload, returning the plaintext. The caller must
+ * wipe the returned buffer once done with it. Throws on any failure; the public wrapper
+ * collapses every cause into one opaque error.
  */
 async function decrypt(encryptionSecretKey: Hex, ciphertext: Hex, aad: Uint8Array): Promise<Uint8Array> {
   const secretKeyBytes = hexToBytes(encryptionSecretKey);
   const ciphertextBytes = hexToBytes(ciphertext);
 
-  if (secretKeyBytes.length !== SECRET_KEY_SIZE || ciphertextBytes.length < PUBLIC_KEY_SIZE + 1 + TAG_SIZE) {
+  if (secretKeyBytes.length !== SECRET_KEY_SIZE || ciphertextBytes.length < KEY_ID_SIZE + PUBLIC_KEY_SIZE + TAG_SIZE) {
     throw new Error("invalid input");
+  }
+  if (new DataView(ciphertextBytes.buffer, ciphertextBytes.byteOffset).getUint32(0) !== ENCRYPTION_KEY_ID) {
+    throw new Error("unknown key ID");
   }
 
   const recipientKey = await suite.kem.deserializePrivateKey(secretKeyBytes);
-  const opened = new Uint8Array(
+  return new Uint8Array(
     await suite.open(
-      { recipientKey, enc: ciphertextBytes.subarray(0, PUBLIC_KEY_SIZE) },
-      ciphertextBytes.subarray(PUBLIC_KEY_SIZE),
+      { recipientKey, enc: ciphertextBytes.subarray(KEY_ID_SIZE, KEY_ID_SIZE + PUBLIC_KEY_SIZE) },
+      ciphertextBytes.subarray(KEY_ID_SIZE + PUBLIC_KEY_SIZE),
       aad,
     ),
   );
-
-  if (opened.length === 0 || opened[0] !== FRAME_VERSION) {
-    opened.fill(0);
-    throw new Error("invalid frame");
-  }
-
-  // `slice` copies the plaintext out before the framed buffer is wiped.
-  const plaintext = opened.slice(1);
-  opened.fill(0);
-  return plaintext;
 }
 
 /**
@@ -132,7 +120,7 @@ async function decrypt(encryptionSecretKey: Hex, ciphertext: Hex, aad: Uint8Arra
  * @param encryptionPubKey The domain's 32-byte X25519 public key.
  * @param domainChainId    The domain the transaction will be sequenced to.
  * @param rawTransaction   A signed transaction, as `signTransaction` returns it.
- * @returns The `rlpTx` argument to pass to `sequenceToDomain`: `enc[32] || AEAD(0x01 || rawTransaction)`.
+ * @returns The `rlpTx` argument to pass to `sequenceToDomain`: `keyId[4] || enc[32] || AEAD(rawTransaction)`.
  */
 export async function encryptTransaction(
   encryptionPubKey: Hex,
