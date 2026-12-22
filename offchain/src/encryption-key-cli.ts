@@ -9,8 +9,8 @@ import { generateEncryptionKeyFiles, encryptionPubKeyFromPem } from "./encryptio
  *   npm run encryption-key -- public <key.pem>     # prints ENCRYPTION_PUB_KEY for an existing public- or
  *                                                  # private-key PEM (e.g. one made with openssl)
  *
- * Start the execution client with `monad-domain --domain <chain id> <key.pem>` and give the printed
- * ENCRYPTION_PUB_KEY to every sender (offchain .env, the frontend's viewing-keys.json).
+ * Start the execution client with `monad-domain --domain <chain id> <key.pem>` and set the printed
+ * ENCRYPTION_PUB_KEY for `npm run setup`, which registers it on the hub, where senders read it.
  */
 function usage(): never {
   console.error("usage: npm run encryption-key -- generate <key.pem> | public <key.pem>");

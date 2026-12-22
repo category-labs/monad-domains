@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {IDomainAccessControl} from "./IDomainAccessControl.sol";
 import {IDomainMessageReceiver} from "./IDomainMessageReceiver.sol";
 import {MessageLib} from "../libraries/MessageLib.sol";
+import {EncryptionConfig} from "../libraries/EncryptionConfig.sol";
 
 // Address of the spoke on every domain: the domain execution client puts it in the genesis state.
 address constant DOMAIN_SPOKE = 0x000000000000000000446f6d61696E53706f6B65;
@@ -14,9 +15,9 @@ address constant DOMAIN_SPOKE = 0x000000000000000000446f6d61696E53706f6B65;
 interface IDomainHub {
     event DomainRegistered(uint64 indexed domainChainId, address indexed feeRecipient, uint64 checkpointInterval);
 
-    /// @notice The encryption public key domain transactions and messages from other domains are
-    /// encrypted to, as a 32-byte X25519 public key.
-    event EncryptionPubKeyRegistered(uint64 indexed domainChainId, bytes encryptionPubKey);
+    /// @notice The encryption config domain transactions and messages from other domains are
+    /// sealed to, under the key ID that names it.
+    event EncryptionConfigRegistered(uint64 indexed domainChainId, uint32 keyId, EncryptionConfig config);
 
     /// @notice A domain's collected fees were paid to its fee recipient.
     event FeesWithdrawn(uint64 indexed domainChainId, address indexed recipient, uint256 amount);
@@ -107,7 +108,8 @@ interface IDomainHub {
     error ZeroCheckpointInterval();
     /// @notice The maximum number of unattested periods must be between 1 and `limit`.
     error InvalidMaxUnattestedPeriods(uint8 limit);
-    /// @notice The encryption public key must be 32 nonzero bytes.
+    /// @notice The encryption public key is not one of its scheme: for
+    /// `HPKE_X25519_HKDF_SHA256_AES_128_GCM`, 32 bytes that are not all zero.
     error InvalidEncryptionPubKey();
     /// @notice The validator set contains the zero address.
     error ZeroValidator();
@@ -161,8 +163,9 @@ interface IDomainHub {
     /// @notice ERC-7751's wrapper for a failed call: calling `selector` on `target` reverted with
     /// `reason`, and `details` holds this contract's own error.
     error WrappedError(address target, bytes4 selector, bytes reason, bytes details);
-    /// @notice `domainChainId` has no encryption public key registered at the hub.
-    error NoEncryptionPubKey(uint64 domainChainId);
+    /// @notice The transaction does not lead with `activeKeyId`, the ID of the domain's active
+    /// encryption config.
+    error InactiveEncryptionKey(uint32 activeKeyId);
     /// @notice The input would take the domain's L1-block gas sold to `gasSold`, above `limit`
     /// (`DOMAIN_BLOCK_GAS_LIMIT`).
     error DomainBlockGasLimitExceeded(uint256 gasSold, uint256 limit);
@@ -220,20 +223,21 @@ interface IDomainHub {
 
     /// @notice Registers and returns the chain ID derived from the caller and `salt`, with the quorum of
     /// validator signatures required to advance the state, the recipient of sequencing fees,
-    /// the encryption public key senders encrypt to (32-byte X25519 public key),
+    /// the encryption config senders seal to, which becomes the domain's active config under
+    /// key ID 1,
     /// the checkpoint interval attested block numbers must be multiples of, and how many
     /// checkpoint periods may be unattested before the domain stops accepting inputs. MUST
     /// reject the L1 chain id, an already registered chain id, a zero quorum, a quorum
     /// exceeding the validator count or not above half of it (any two quorums MUST share a
     /// validator), zero or duplicate validators, a zero fee recipient, a
-    /// zero interval, a period limit outside 1 to 50 and an encryption public key that is
-    /// not 32 bytes or is all zero.
+    /// zero interval, a period limit outside 1 to 50, an unknown encryption scheme and an
+    /// encryption public key that is not one of its scheme.
     function registerDomain(
         bytes32 salt,
         address[] calldata validators,
         uint256 quorum,
         address feeRecipient,
-        bytes calldata encryptionPubKey,
+        EncryptionConfig calldata encryptionConfig,
         uint64 checkpointInterval,
         uint8 maxUnattestedPeriods
     ) external returns (uint64 domainChainId);
@@ -244,8 +248,15 @@ interface IDomainHub {
     function feeRecipients(uint64 domainChainId) external view returns (address);
     function checkpointIntervals(uint64 domainChainId) external view returns (uint64);
     function maxUnattestedPeriods(uint64 domainChainId) external view returns (uint8);
-    /// @notice The registered encryption public key; empty for an unregistered domain.
-    function encryptionPubKeys(uint64 domainChainId) external view returns (bytes memory);
+    /// @notice The domain's active encryption config and the key ID that names it; a zero key
+    /// ID and an empty key for an unregistered domain.
+    function activeEncryptionConfig(uint64 domainChainId)
+        external
+        view
+        returns (uint32 keyId, EncryptionConfig memory config);
+
+    /// @notice The domain's encryption config named by `keyId`; an empty key if there is none.
+    function encryptionConfigs(uint64 domainChainId, uint32 keyId) external view returns (EncryptionConfig memory);
 
     // --- State attestation ---
 
@@ -328,9 +339,10 @@ interface IDomainHub {
 
     /// @notice Sequences a domain transaction through the L1. Holds `msg.value` for the
     /// domain's fee recipient as a prepaid, non-refundable execution fee and emits `rlpTx` (a
-    /// signed domain transaction, HPKE-encrypted to the domain's encryption public key when it
-    /// has one) for the domain clients to execute. The fee bounds the transaction's gas limit;
-    /// it must be at least `minSequencingFee(rlpTx.length)`.
+    /// signed domain transaction sealed to the domain's active encryption config) for the
+    /// domain clients to execute. `rlpTx` MUST lead with the active config's key ID as four
+    /// big-endian bytes; the hub checks nothing else of it. The fee bounds the transaction's
+    /// gas limit; it must be at least `minSequencingFee(rlpTx.length)`.
     function sequenceToDomain(uint64 domainChainId, bytes calldata rlpTx) external payable;
 
     /// @notice Smallest fee a sequencing call with `payloadLength` bytes of `rlpTx` is accepted
@@ -348,13 +360,13 @@ interface IDomainHub {
     /// `minDeliveryFee(data.length)`.
     function sendL1Message(uint64 domainChainId, address to, bytes calldata data) external payable;
 
-    /// @notice Sends `keyChainId`'s registered encryption public key to the spoke of
-    /// `domainChainId`, at `DOMAIN_SPOKE`, as an L1 message from the hub itself, carrying
-    /// `MessageLib.encodeEncryptionPubKey(keyChainId, key)`. Anyone may call it; `msg.value` is
-    /// the delivery fee. The spoke accepts the key only from a delivery whose source is the L1
-    /// and whose sender is the hub. MUST reject an unregistered `domainChainId` or
-    /// `keyChainId`.
-    function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) external payable;
+    /// @notice Sends `keyChainId`'s active encryption config to the spoke of `domainChainId`,
+    /// at `DOMAIN_SPOKE`, as an L1 message from the hub itself, carrying
+    /// `MessageLib.encodeEncryptionConfig(keyChainId, keyId, config)`. Anyone may call it;
+    /// `msg.value` is the delivery fee. The spoke accepts the config only from a delivery whose
+    /// source is the L1 and whose sender is the hub. MUST reject an unregistered
+    /// `domainChainId` or `keyChainId`.
+    function sendEncryptionConfig(uint64 domainChainId, uint64 keyChainId) external payable;
 
     /// @notice Number of deliveries recorded for `domainChainId`, L1 messages and forwarded
     /// encrypted domain messages alike; equals the nonce the next one will be assigned.
@@ -416,14 +428,14 @@ interface IDomainHub {
 /// @notice Domain-side spoke, at `DOMAIN_SPOKE` in each domain's genesis state. Mirror image of the hub: it
 /// records domain-origin messages by nonce and receives the L1 -> domain messages the domain
 /// client delivers as system transactions. It also holds the access-control configuration the
-/// domain client and RPC enforce, and the encryption public keys of other domains the encryption
+/// domain client and RPC enforce, and the encryption configs of other domains the encryption
 /// precompile seals to.
 interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     /// @notice Full encoded domain-origin envelope, whether addressed to L1 or another domain.
     event DomainMessageRecorded(bytes32 indexed messageId, bytes message);
 
-    /// @notice An encryption public key of another domain was stored, from a hub message.
-    event EncryptionPubKeySet(uint64 indexed domainChainId, bytes32 encryptionPubKey);
+    /// @notice The active encryption config of another domain was stored, from a hub message.
+    event EncryptionConfigSet(uint64 indexed domainChainId, uint32 keyId, EncryptionConfig config);
 
     /// @notice Emitted for every protocol-delivered L1 -> domain message. `success` is the
     /// outcome of the target call; a failed delivery is retryable via `retryL1Message`.
@@ -453,8 +465,8 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     error WrappedError(address target, bytes4 selector, bytes reason, bytes details);
     /// @notice Remaining gas before calling the target is below `DELIVERY_GAS_RESERVE`.
     error InsufficientDeliveryGas();
-    /// @notice This spoke holds no encryption public key for `domainChainId`.
-    error NoEncryptionPubKey(uint64 domainChainId);
+    /// @notice This spoke holds no encryption config for `domainChainId`.
+    error NoEncryptionConfig(uint64 domainChainId);
     /// @notice The encryption precompile's result is no longer than the plaintext, so it is not a
     /// ciphertext.
     error InvalidCiphertext();
@@ -470,14 +482,17 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     function L1_CHAIN_ID() external view returns (uint64);
     function HUB() external view returns (address);
 
-    // --- Encryption public keys of other domains ---
+    // --- Encryption configs of other domains ---
 
-    /// @notice Encryption public key of `domainChainId` as the hub last sent it, or zero. Set
-    /// only by `onDomainMessage` on a delivery this spoke makes to itself whose source is the L1
-    /// and whose sender is the hub (`sendEncryptionPubKey` on the hub); any other caller or
-    /// origin is rejected. The encryption precompile reads this mapping to seal messages to
-    /// `domainChainId`.
-    function encryptionPubKeys(uint64 domainChainId) external view returns (bytes32);
+    /// @notice Active encryption config of `domainChainId` and its key ID, as the hub last sent
+    /// them; a zero key ID and an empty key if the hub sent none. Set only by `onDomainMessage`
+    /// on a delivery this spoke makes to itself whose source is the L1 and whose sender is the
+    /// hub (`sendEncryptionConfig` on the hub); any other caller or origin is rejected. The
+    /// encryption precompile reads this mapping to seal messages to `domainChainId`.
+    function encryptionConfigs(uint64 domainChainId)
+        external
+        view
+        returns (uint32 keyId, EncryptionConfig memory config);
 
     // --- Delivery of L1 messages (protocol system transactions) ---
 
@@ -518,8 +533,8 @@ interface IDomainSpoke is IDomainAccessControl, IDomainMessageReceiver {
     /// the encryption precompile so that its ID does not confirm a guess of them.
     /// To another domain: the envelope carries only the ciphertext of
     /// `encodePlaintext(msg.sender, to, data)`, sealed by the precompile to the destination's
-    /// encryption public key; its `from`, `to` and `salt` are zero.
-    /// MUST revert for this domain, a zero `to`, or a domain whose encryption public key the
+    /// encryption config; its `from`, `to` and `salt` are zero.
+    /// MUST revert for this domain, a zero `to`, or a domain whose encryption config the
     /// spoke does not hold.
     /// @return messageId Hash of the envelope. A simulation cannot predict it, since the
     /// precompile's randomness differs there; read it from `DomainMessageRecorded`.

@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {MessageLib} from "../src/libraries/MessageLib.sol";
+import {EncryptionConfig, EncryptionScheme} from "../src/libraries/EncryptionConfig.sol";
 
 /// @notice Pins the message hashes and payload encodings to the vectors
 /// `offchain/test/conformance.test.ts` checks the TypeScript mirror against (printed by
@@ -13,8 +14,8 @@ contract MessageLibTest is Test {
     bytes32 internal constant MESSAGE_VECTOR = 0x08548102bde9d5f0068f47810b25ee91564645862dab30a200368a75a2396bd1;
     bytes32 internal constant L1_BOUND_VECTOR = 0x27e8ad5e6f4d5b622aa0afc4b7577e94a258a1cdcd0f17182deda3c83b219fc7;
     bytes32 internal constant DOMAIN_BOUND_VECTOR = 0x28d9d0284467e88ab730d203e1f2eb7d51d3768a19e0fce5b6cb63f501722092;
-    bytes32 internal constant ENCRYPTION_PUB_KEY_VECTOR =
-        0xcf2f0b0b81bc8ae68309ecf2788871d9aa7960d10c7be08381788e5b37e5a24a;
+    bytes32 internal constant ENCRYPTION_CONFIG_VECTOR =
+        0x4c66eeba9a88acc68025a36e9ac505d1483c8939d42e5d5ab906d4a1e9afb252;
     bytes32 internal constant ALLOWLIST_UPDATE_VECTOR =
         0x2cfbc502c647e85003fa436125cd866c7330476b11b323015ebb928b173a47f4;
     bytes32 internal constant PLAINTEXT_VECTOR = 0x7a9c9eb956b730e4846f08c2553b355ef73f56830298acb60d4666b3b5f8b0ef;
@@ -64,12 +65,18 @@ contract MessageLibTest is Test {
         assertEq(data, hex"1234");
     }
 
-    function test_encryptionPubKeyPayload_matchesConformanceVector() public view {
-        bytes memory data = MessageLib.encodeEncryptionPubKey(8888, keccak256("encryption public key"));
-        assertEq(keccak256(data), ENCRYPTION_PUB_KEY_VECTOR);
-        (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
+    function test_encryptionConfigPayload_matchesConformanceVector() public view {
+        bytes memory key = abi.encodePacked(keccak256("encryption public key"));
+        bytes memory data = MessageLib.encodeEncryptionConfig(
+            8888, 2, EncryptionConfig({scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM, publicKey: key})
+        );
+        assertEq(keccak256(data), ENCRYPTION_CONFIG_VECTOR);
+        assertEq(data, abi.encode(uint64(8888), uint32(2), uint8(0), key));
+        (uint64 domainChainId, uint32 keyId, EncryptionConfig memory config) = MessageLib.decodeEncryptionConfig(data);
         assertEq(domainChainId, 8888);
-        assertEq(encryptionPubKey, keccak256("encryption public key"));
+        assertEq(keyId, 2);
+        assertEq(uint8(config.scheme), uint8(EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM));
+        assertEq(config.publicKey, key);
         assertFalse(this.isAllowlistUpdate(data));
     }
 
@@ -87,7 +94,7 @@ contract MessageLibTest is Test {
         assertEq(keccak256(data), ALLOWLIST_UPDATE_VECTOR);
         assertTrue(this.isAllowlistUpdate(data));
         vm.expectRevert();
-        this.decodeEncryptionPubKey(data);
+        this.decodeEncryptionConfig(data);
 
         MessageLib.AllowlistUpdate memory update = this.decodeAllowlistUpdate(data);
         assertEq(update.nonce, 3);
@@ -113,7 +120,11 @@ contract MessageLibTest is Test {
         return MessageLib.decodeAllowlistUpdate(data);
     }
 
-    function decodeEncryptionPubKey(bytes calldata data) external pure returns (uint64, bytes32) {
-        return MessageLib.decodeEncryptionPubKey(data);
+    function decodeEncryptionConfig(bytes calldata data)
+        external
+        pure
+        returns (uint64, uint32, EncryptionConfig memory)
+    {
+        return MessageLib.decodeEncryptionConfig(data);
     }
 }

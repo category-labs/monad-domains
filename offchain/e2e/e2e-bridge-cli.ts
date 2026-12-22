@@ -31,7 +31,12 @@ import {
   fetchL1Messages,
   l1MessageDeliveryStatus,
 } from "../src/prover.js";
-import { HUB_INPUT_GAS_HEADROOM, readDomainGasPrice, sequenceTransaction } from "../src/sequence.js";
+import {
+  HUB_INPUT_GAS_HEADROOM,
+  readDomainGasPrice,
+  readEncryptionConfig,
+  sequenceTransaction,
+} from "../src/sequence.js";
 import { setupDomain } from "../src/setup.js";
 import { retry } from "./retry.js";
 
@@ -62,7 +67,7 @@ import { retry } from "./retry.js";
  *   6. the block hash the hub holds for each domain is the hash of the domain's own block;
  *   7. no checkpoint is attested while a domain records no input;
  *   8. access control: a policy on the bridged token denies bob's transfer at execution;
- *   9. the hub sends B's encryption public key to A's spoke, and A's spoke seals and records a
+ *   9. the hub sends B's encryption config to A's spoke, and A's spoke seals and records a
  *      message to B; its delivery on B is not checked.
  *
  * The clients must provide the encryption precompile: withdrawals take their salt from it, and
@@ -112,14 +117,14 @@ const SPOKE_ABI = parseAbi([
   "function HUB() view returns (address)",
   "function nextL1Nonce() view returns (uint256)",
   "function domainMessageCount() view returns (uint256)",
-  "function encryptionPubKeys(uint64 domainChainId) view returns (bytes32)",
+  "function encryptionConfigs(uint64 domainChainId) view returns (uint32 keyId, (uint8 scheme, bytes publicKey) config)",
   "function sendDomainMessage(uint64 destinationChainId, address to, bytes data) returns (bytes32)",
 ]);
 const HUB_STATE_ABI = parseAbi([
   "function blockHashes(uint64 domainChainId) view returns (bytes32)",
   "function l1MessageCounts(uint64 domainChainId) view returns (uint256)",
   "function minDeliveryFee(uint256 dataLength) pure returns (uint256)",
-  "function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) payable",
+  "function sendEncryptionConfig(uint64 domainChainId, uint64 keyChainId) payable",
 ]);
 const ACCESS_RULES_ABI = parseAbi([
   "function setAccessControl(address target, bytes4 selector, uint8 mode, uint16 subjectArguments)",
@@ -592,7 +597,6 @@ async function main() {
     }),
     gas: 500_000n,
     domainRpcUrl: DOMAIN_A_RPC_URL,
-    encryptionPubKey: ENCRYPTION_PUB_KEY_A,
   });
   console.log(`  sequenced on the L1 in ${withdrawal.l1TxHash}; domain transaction ${withdrawal.domainTxHash}`);
   const withdrawalReceipt = await retry(
@@ -777,7 +781,6 @@ async function main() {
       data,
       gas: 500_000n,
       domainRpcUrl: DOMAIN_B_RPC_URL,
-      encryptionPubKey: ENCRYPTION_PUB_KEY_B,
     });
     const receipt = await retry(
       `${label} receipt on domain B`,
@@ -901,15 +904,15 @@ async function main() {
   console.log("  ok: domain B is attested again once it records inputs");
 
   // -------------------------------------------------------------------------
-  step("10. domain to domain: B's encryption public key reaches A's spoke; a message from A to B");
+  step("10. domain to domain: B's encryption config reaches A's spoke; a message from A to B");
   // -------------------------------------------------------------------------
-  // The hub sends B's registered key to A's spoke as an L1 message from itself.
+  // The hub sends B's active config to A's spoke as an L1 message from itself.
   const keyFee = DELIVERY_GAS * (await readDomainGasPrice(l1, hub));
   const keyRequest = {
     account: alice,
     address: hub,
     abi: HUB_STATE_ABI,
-    functionName: "sendEncryptionPubKey",
+    functionName: "sendEncryptionConfig",
     args: [DOMAIN_A, DOMAIN_B],
     value: keyFee,
   } as const;
@@ -918,21 +921,28 @@ async function main() {
       ...keyRequest,
       gas: (await l1.estimateContractGas(keyRequest)) + HUB_INPUT_GAS_HEADROOM,
     }),
-    "hub.sendEncryptionPubKey(A, B)",
+    "hub.sendEncryptionConfig(A, B)",
   );
-  const storedKey = await retry(
-    "B's encryption public key on spoke A",
+  const activeConfigB = await readEncryptionConfig(l1, hub, DOMAIN_B);
+  const [storedKeyId, stored] = await retry(
+    "B's encryption config on spoke A",
     () =>
       domainA.readContract({
         address: DOMAIN_SPOKE,
         abi: SPOKE_ABI,
-        functionName: "encryptionPubKeys",
+        functionName: "encryptionConfigs",
         args: [DOMAIN_B],
-      }) as Promise<Hex>,
-    (key) => BigInt(key) !== 0n,
+      }),
+    ([keyId]) => keyId !== 0,
     WAIT_MS,
   );
-  assertEqual(storedKey.toLowerCase(), ENCRYPTION_PUB_KEY_B.toLowerCase(), "spoke A holds B's encryption public key");
+  assertEqual(storedKeyId, activeConfigB.keyId, "spoke A holds the key ID of B's active encryption config");
+  assertEqual(stored.scheme, activeConfigB.scheme, "spoke A holds the scheme of B's active encryption config");
+  assertEqual(
+    stored.publicKey.toLowerCase(),
+    ENCRYPTION_PUB_KEY_B.toLowerCase(),
+    "spoke A holds B's encryption public key",
+  );
 
   // The spoke seals a message to another domain in the client's encryption precompile.
   const countBefore = (await domainA.readContract({
@@ -953,7 +963,6 @@ async function main() {
     }),
     gas: 500_000n,
     domainRpcUrl: DOMAIN_A_RPC_URL,
-    encryptionPubKey: ENCRYPTION_PUB_KEY_A,
   });
   const toDomainReceipt = await retry(
     "sendDomainMessage receipt on domain A",

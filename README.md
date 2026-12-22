@@ -11,7 +11,7 @@ their deployment transactions as the seed deployer's first two domain transactio
 The setup tool (`offchain/src/setup.ts`, run via `npm run setup`) performs, in order:
 
 1. deploy `DomainHub` on the L1 and `registerDomain(...)` with the validator set + quorum, the
-   fee recipient, the encryption public key (published for senders) and the
+   fee recipient, the encryption config (the encryption public key, published for senders) and the
    checkpoint interval;
 2. deploy `L1Bridge(hub, chainId)` (admin becomes owner);
 3. precompute the default token policy `DomainAccessRules` = `CREATE(seed, 0)` and the

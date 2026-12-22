@@ -8,8 +8,8 @@ The core protocol and its actors are as follows:
 
 | Component | Where | Role |
 | --- | --- | --- |
-| DomainHub | L1, one instance | Registry of domains (validator set, quorum, fee recipient, encryption public key, checkpoint interval), transaction sequencer inbox, store of attested block hashes and outbound message anchors, L1 inbox and outbox for messages |
-| DomainSpoke | One instance at each domain | Receives L1-origin and forwarded messages as system transactions, records domain-origin messages by nonce and seals the ones bound for another domain, holds the encryption public keys of other domains and the access-control rules the client enforces |
+| DomainHub | L1, one instance | Registry of domains (validator set, quorum, fee recipient, encryption config, checkpoint interval), transaction sequencer inbox, store of attested block hashes and outbound message anchors, L1 inbox and outbox for messages |
+| DomainSpoke | One instance at each domain | Receives L1-origin and forwarded messages as system transactions, records domain-origin messages by nonce and seals the ones bound for another domain, holds the encryption configs of other domains and the access-control rules the client enforces |
 | Domain execution client | Off-chain, per domain | `monad-domain`, run beside a Monad node. Derives the domain's blocks from hub events in the node's finalized L1 blocks, decrypts payloads with the encryption secret key, executes them into the domain's own state, serves the domain header |
 | Validators | Off-chain keys, one per replica | Sign checkpoints: the hash of the domain's last block at a scheduled L1 height together with the root of the domain-origin messages recorded since the previous checkpoint. The hub advances once a quorum signed the same checkpoint |
 
@@ -17,11 +17,11 @@ The core protocol and its actors are as follows:
 
 Senders and validators only ever talk to the hub. The client reads the hub to derive every domain block, and validators carry domain headers and message anchors back up.
 
-End to end: a sender encrypts a signed domain transaction to the domain's encryption public key and hands the ciphertext to the hub. The domain client sees the sequencing event, decrypts, and executes the transaction in the next domain block. For message passing from domain -> L1, every validator independently signs the next scheduled checkpoint, whose anchor is the Merkle root of the messages recorded since the previous one. Once the hub holds a quorum of signatures anyone can prove a message against the anchor and have the hub execute or forward it. Messages from L1 to a domain need no proof. The hub records them as events and the client injects one system transaction per event.
+End to end: a sender encrypts a signed domain transaction to the domain's active encryption config and hands the ciphertext to the hub. The domain client sees the sequencing event, decrypts, and executes the transaction in the next domain block. For message passing from domain -> L1, every validator independently signs the next scheduled checkpoint, whose anchor is the Merkle root of the messages recorded since the previous one. Once the hub holds a quorum of signatures anyone can prove a message against the anchor and have the hub execute or forward it. Messages from L1 to a domain need no proof. The hub records them as events and the client injects one system transaction per event.
 
 ## Registering a domain
 
-Call `registerDomain(salt, validators, quorum, feeRecipient, encryptionPubKey, checkpointInterval, maxUnattestedPeriods)` on the hub. It returns the domain's chain ID and emits `DomainRegistered`. The caller can predict the ID with `deriveChainId(creator, salt)` on the hub proxy.
+Call `registerDomain(salt, validators, quorum, feeRecipient, encryptionConfig, checkpointInterval, maxUnattestedPeriods)` on the hub. It returns the domain's chain ID and emits `DomainRegistered`. `encryptionConfig` is the pair `(scheme, publicKey)` the domain's payloads are sealed to (see [Encryption](#encryption)). The caller can predict the ID with `deriveChainId(creator, salt)` on the hub proxy.
 
 ```text
 hash = uint256(keccak256(abi.encode("mps-ID", block.chainid, address(this), creator, salt)))
@@ -30,7 +30,7 @@ id   = (1 << 51) | (hash & 0xffffffffffff)
 
 Starting a domain requires two steps.
 
-1. **Generate the encryption keypair.** An X25519 key (`openssl genpkey -algorithm X25519`). The secret key goes to every execution client that will serve the domain, as an unencrypted PKCS#8 PEM file. The public key is registered on the hub: users encrypt domain transactions to it, and other domains seal their messages to it.
+1. **Generate the encryption keypair.** An X25519 key (`openssl genpkey -algorithm X25519`). The secret key goes to every execution client that will serve the domain, as an unencrypted PKCS#8 PEM file. The public key is registered on the hub, in the domain's encryption config: users encrypt domain transactions to it, and other domains seal their messages to it.
 2. **Configure the execution clients.** Each replica is started with the domain's chain ID, the key file and the hub's address. Every replica must hold the same secret key to decrypt the ciphertext.
 
 The spoke needs no deployment: the execution client puts it in the domain's genesis state, at `DOMAIN_SPOKE` on every domain.
@@ -39,7 +39,7 @@ The spoke needs no deployment: the execution client puts it in the domain's gene
 
 Everything that enters a domain is pushed by the protocol from L1 events.
 
-**Sequenced transactions.** A domain transaction is an ordinary EIP-1559 transaction signed with the domain chain ID, with zero value. Its encrypted bytes are passed to `sequenceToDomain` on the hub with a fee, which the hub holds for the domain's fee recipient. The fee buys `fee / DOMAIN_GAS_PRICE` gas, capped at `DOMAIN_BLOCK_GAS_LIMIT`, and the transaction is kept only if its gas limit is within that. The execution client derives the transactions of each L1 block from the hub's `DomainTransactionSequenced` events in its receipts, decrypts them, and executes the eligible ones as one gasless domain block (see [Deriving domain blocks](#deriving-domain-blocks)). No gas is charged on the domain.
+**Sequenced transactions.** A domain transaction is an ordinary EIP-1559 transaction signed with the domain chain ID, with zero value. Its encrypted bytes are passed to `sequenceToDomain` on the hub with a fee, which the hub holds for the domain's fee recipient. The hub reverts unless the bytes lead with the key ID of the domain's active encryption config. The fee buys `fee / DOMAIN_GAS_PRICE` gas, capped at `DOMAIN_BLOCK_GAS_LIMIT`, and the transaction is kept only if its gas limit is within that. The execution client derives the transactions of each L1 block from the hub's `DomainTransactionSequenced` events in its receipts, decrypts them, and executes the eligible ones as one gasless domain block (see [Deriving domain blocks](#deriving-domain-blocks)). No gas is charged on the domain.
 
 **Fees.** Every sequencing and message call pays its fee in the L1 native token at the hub's fixed `DOMAIN_GAS_PRICE`, which the execution client mirrors. A sequencing call must pay at least `minSequencingFee(payload length)`: the price of 21,000 gas plus 10 gas per payload byte, so no input is free. The hub sells at most `DOMAIN_BLOCK_GAS_LIMIT` gas per domain per L1 block, across sequencing and messages; a call that would exceed it reverts. The hub holds each domain's fees until anyone calls `withdrawFees(domainChainId)`, which pays them to the domain's fee recipient.
 
@@ -54,11 +54,11 @@ Everything that enters a domain is pushed by the protocol from L1 events.
 
 **Domain to domain messages.** A message to another domain takes the same four steps, but the L1 only ever sees ciphertext.
 
-1. The spoke seals `abi.encode(sender, target, payload)` to the destination's encryption public key through the client's encryption precompile, and records an envelope whose sender, target and salt are zero and whose data is the ciphertext. It reverts if it does not hold the destination's key.
-2. The hub forwards a proven envelope as an `EncryptedMessageRecorded` event carrying the source chain, the source nonce and the ciphertext, under the destination's next delivery nonce. It rejects an envelope to a domain that names a sender, a target or a salt, and one bound for a domain without an encryption public key.
+1. The spoke seals `abi.encode(sender, target, payload)` to the destination's encryption config through the client's encryption precompile, and records an envelope whose sender, target and salt are zero and whose data is the ciphertext. It reverts if it does not hold the destination's config.
+2. The hub forwards a proven envelope as an `EncryptedMessageRecorded` event carrying the source chain, the source nonce and the ciphertext, under the destination's next delivery nonce. It rejects an envelope to a domain that names a sender, a target or a salt. It does not look into the ciphertext, whatever key ID leads it.
 3. The destination client opens the ciphertext and delivers the sender, target and payload it holds through `relayL1Message`, as it delivers an L1 message.
 
-**Encryption public keys of other domains.** A spoke seals to the keys it stores. Anyone calls `sendEncryptionPubKey(domainChainId, keyChainId)` on the hub with a delivery fee, and the hub records the registered key of `keyChainId` as an L1 message from itself to the domain's spoke, at its genesis address. The spoke stores a key only from a delivery whose source is the L1 and whose sender is the hub.
+**Encryption configs of other domains.** A spoke seals to the configs it stores. Anyone calls `sendEncryptionConfig(domainChainId, keyChainId)` on the hub with a delivery fee, and the hub records the active config of `keyChainId`, with its key ID, as an L1 message from itself to the domain's spoke, at its genesis address. The spoke stores a config only from a delivery whose source is the L1 and whose sender is the hub, in place of the one it held for that domain.
 
 **Receivers.** A receiver must do all its work or revert. The sender does not set the gas of a delivery: on the L1 it is whatever the relayer supplies, in a domain it is what the attached fee bought, and a retry runs with its caller's gas. A callback that reverts leaves the message retryable, while one that returns normally consumes it for good. So a receiver that carries on after a failed inner call can be given just enough gas to finish without that call, and the message is lost.
 
@@ -84,9 +84,11 @@ StateTransition(
 
 ## Encryption
 
-Two kinds of payload are sealed to a domain's encryption public key: the transactions sequenced to it, and the messages other domains send it. Derivation is the only place either is opened.
+Two kinds of payload are sealed to a domain's encryption config: the transactions sequenced to it, and the messages other domains send it. Derivation is the only place either is opened.
 
-**Profile.** A fixed RFC 9180 Base-mode suite, identical on both sides:
+**Encryption configs.** A config is an encryption scheme and a public key of that scheme. The hub keeps a domain's configs by key ID, a `uint32`, and one of them is active. Registration stores the domain's first config under key ID 1, and nothing replaces it. `activeEncryptionConfig(domainChainId)` on the hub returns the active config and its key ID. The only scheme is `HPKE_X25519_HKDF_SHA256_AES_128_GCM`: the profile below, with a 32-byte X25519 public key that is not all zero.
+
+**Profile.** `HPKE_X25519_HKDF_SHA256_AES_128_GCM` is a fixed RFC 9180 Base-mode suite, identical on both sides:
 
 | Parameter | Value |
 | --- | --- |
@@ -96,9 +98,9 @@ Two kinds of payload are sealed to a domain's encryption public key: the transac
 | info | empty |
 | Associated data | `abi.encode("monad-transaction-encryption-v1", uint64 domainChainId, uint32 keyId)` for a sequenced transaction |
 
-**Payload.** Both kinds have one format: `keyId[4] || enc[32] || ciphertext || tag[16]`. `keyId` is the big-endian ID of the key the payload is sealed to, and names that key and the scheme the bytes after it follow. A domain's registered key is key 1, under the profile above; a payload that carries any other key ID does not open. `enc` is the sender's ephemeral X25519 public key. The sealed plaintext is the signed EIP-2718 transaction, or the plaintext of the message. Neither is ever empty, so a payload that seals an empty plaintext is dropped whether or not an implementation opens it.
+**Payload.** Both kinds lead with `keyId[4]`, the big-endian key ID of the config the payload is sealed to, and that config's scheme defines the bytes after it. Under `HPKE_X25519_HKDF_SHA256_AES_128_GCM` they are `enc[32] || ciphertext || tag[16]`, where `enc` is the sender's ephemeral X25519 public key. The hub sequences a transaction only under the key ID of the domain's active config and checks nothing after it; it does not check a message. A payload whose key ID names no config of the domain does not open. The sealed plaintext is the signed EIP-2718 transaction, or the plaintext of the message. Neither is ever empty, so a payload that seals an empty plaintext is dropped whether or not an implementation opens it.
 
-**Messages between domains.** The source domain's client seals them, in the encryption precompile at `0x…1a7e` that the spoke calls with the destination, its source nonce and the plaintext `abi.encode(address sender, address target, bytes payload)`. The precompile reads the destination's key from the spoke's `encryptionPubKeys` mapping (storage slot 7, one 32-byte word per domain) and binds the source domain, the destination, the source nonce and the key ID as associated data, `abi.encode("monad-cross-domain-encryption-v1", uint64 sourceChainId, uint64 destinationChainId, uint256 sourceNonce, uint32 keyId)`, so a ciphertext opens only as that message. Every replica must compute the same ciphertext, so the randomness is derived rather than drawn: from the domain's secret seed, the caller, the destination key, the associated data and the whole plaintext. Leaving out the caller would let any contract reproduce a recorded ciphertext and confirm a guess of what it seals.
+**Messages between domains.** The source domain's client seals them, in the encryption precompile at `0x…1a7e` that the spoke calls with the destination, its source nonce and the plaintext `abi.encode(address sender, address target, bytes payload)`. The precompile reads the destination's config from the spoke's `encryptionConfigs` mapping (storage slot 7: a domain's entry holds the key ID in the low four bytes of its first slot, the scheme in the low byte of the second and the public key as Solidity `bytes` in the third, so for a 32-byte key that slot holds 65 and the key is the word at its `keccak256`), reverts if it does not implement the scheme, leads the ciphertext with the config's key ID and binds the source domain, the destination, the source nonce and the key ID as associated data, `abi.encode("monad-cross-domain-encryption-v1", uint64 sourceChainId, uint64 destinationChainId, uint256 sourceNonce, uint32 keyId)`, so a ciphertext opens only as that message. Every replica must compute the same ciphertext, so the randomness is derived rather than drawn: from the domain's secret seed, the caller, the destination's public key, the associated data and the whole plaintext. Leaving out the caller would let any contract reproduce a recorded ciphertext and confirm a guess of what it seals.
 
 ## Deriving domain blocks
 

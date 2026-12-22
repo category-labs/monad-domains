@@ -2,9 +2,11 @@ import { Aes128Gcm, CipherSuite, DhkemX25519HkdfSha256, HkdfSha256 } from "@hpke
 import { bytesToHex, encodeAbiParameters, hexToBytes, type Hex } from "viem";
 
 /**
- * HPKE (RFC 9180, Base mode) encryption of domain transactions to a domain's encryption public key, with
- * empty `info`. Ciphertext format: `keyId[4] || enc[32] || AEAD(plaintext)`. Domain -> domain
- * messages are sealed on chain by the encryption precompile, in the same format.
+ * Encryption of domain transactions to a domain's encryption config. A ciphertext leads with the
+ * config's key ID, `keyId[4]`, and the config's scheme defines the rest. Under
+ * `HPKE_X25519_HKDF_SHA256_AES_128_GCM`, HPKE (RFC 9180, Base mode) with empty `info`, that is
+ * `enc[32] || AEAD(plaintext)`. Domain -> domain messages are sealed on chain by the encryption
+ * precompile, in the same format.
  */
 
 const suite = new CipherSuite({
@@ -23,19 +25,35 @@ const TAG_SIZE = 16;
 /** Key ID that leads every ciphertext, big-endian. */
 const KEY_ID_SIZE = 4;
 
-/** ID of the key a ciphertext is sealed to, which also names its encryption scheme. A domain's registered key is key 1. */
-export const ENCRYPTION_KEY_ID = 1;
+/** Mirrors the contracts' `EncryptionScheme`. */
+export const EncryptionScheme = {
+  /** HPKE with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and AES-128-GCM, to a 32-byte X25519 public key. */
+  HPKE_X25519_HKDF_SHA256_AES_128_GCM: 0,
+} as const;
+
+/**
+ * An encryption config of a domain and the key ID that names it, as the hub's
+ * `activeEncryptionConfig` returns them.
+ */
+export interface EncryptionConfig {
+  /** Leads every ciphertext sealed to this config. A domain's first config has key ID 1. */
+  keyId: number;
+  /** Number of an `EncryptionScheme`. */
+  scheme: number;
+  /** Public key, encoded as the scheme defines. Public — every sender needs it. */
+  publicKey: Hex;
+}
 
 /**
  * Associated data of a sequenced transaction: `abi.encode("monad-transaction-encryption-v1",
  * uint64 domainChainId, uint32 keyId)`, so a ciphertext opens only as a transaction of the domain
  * it was sealed for, under the key ID it carries.
  */
-function transactionAssociatedData(domainChainId: bigint): Uint8Array {
+function transactionAssociatedData(domainChainId: bigint, keyId: number): Uint8Array {
   return hexToBytes(
     encodeAbiParameters(
       [{ type: "string" }, { type: "uint64" }, { type: "uint32" }],
-      ["monad-transaction-encryption-v1", domainChainId, ENCRYPTION_KEY_ID],
+      ["monad-transaction-encryption-v1", domainChainId, keyId],
     ),
   );
 }
@@ -68,9 +86,12 @@ export async function generateEncryptionKeyPair(): Promise<EncryptionKeyPair> {
   };
 }
 
-/** Encrypts `plaintext` to the encryption public key and returns `keyId[4] || enc[32] || aead_output`. */
-async function encrypt(encryptionPubKey: Hex, plaintext: Uint8Array, aad: Uint8Array): Promise<Hex> {
-  const publicKeyBytes = hexToBytes(encryptionPubKey);
+/** Encrypts `plaintext` to the encryption config and returns `keyId[4] || enc[32] || aead_output`. */
+async function encrypt(config: EncryptionConfig, plaintext: Uint8Array, aad: Uint8Array): Promise<Hex> {
+  if (config.scheme !== EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM) {
+    throw new EncryptionError(`unsupported encryption scheme ${config.scheme}`);
+  }
+  const publicKeyBytes = hexToBytes(config.publicKey);
   if (publicKeyBytes.length !== PUBLIC_KEY_SIZE) {
     throw new EncryptionError("encryption public key must be a 32-byte X25519 public key");
   }
@@ -82,26 +103,26 @@ async function encrypt(encryptionPubKey: Hex, plaintext: Uint8Array, aad: Uint8A
   });
 
   const ciphertext = new Uint8Array(KEY_ID_SIZE + enc.byteLength + ct.byteLength);
-  new DataView(ciphertext.buffer).setUint32(0, ENCRYPTION_KEY_ID);
+  new DataView(ciphertext.buffer).setUint32(0, config.keyId);
   ciphertext.set(new Uint8Array(enc), KEY_ID_SIZE);
   ciphertext.set(new Uint8Array(ct), KEY_ID_SIZE + enc.byteLength);
   return bytesToHex(ciphertext);
 }
 
 /**
- * Authenticates and decrypts one encrypted payload, returning the plaintext. The caller must
- * wipe the returned buffer once done with it. Throws on any failure; the public wrapper
- * collapses every cause into one opaque error.
+ * Authenticates and decrypts one payload sealed under `keyId`, returning the plaintext. The
+ * caller must wipe the returned buffer once done with it. Throws on any failure; the public
+ * wrapper collapses every cause into one opaque error.
  */
-async function decrypt(encryptionSecretKey: Hex, ciphertext: Hex, aad: Uint8Array): Promise<Uint8Array> {
+async function decrypt(encryptionSecretKey: Hex, keyId: number, ciphertext: Hex, aad: Uint8Array): Promise<Uint8Array> {
   const secretKeyBytes = hexToBytes(encryptionSecretKey);
   const ciphertextBytes = hexToBytes(ciphertext);
 
   if (secretKeyBytes.length !== SECRET_KEY_SIZE || ciphertextBytes.length < KEY_ID_SIZE + PUBLIC_KEY_SIZE + TAG_SIZE) {
     throw new Error("invalid input");
   }
-  if (new DataView(ciphertextBytes.buffer, ciphertextBytes.byteOffset).getUint32(0) !== ENCRYPTION_KEY_ID) {
-    throw new Error("unknown key ID");
+  if (new DataView(ciphertextBytes.buffer, ciphertextBytes.byteOffset).getUint32(0) !== keyId) {
+    throw new Error("another key ID");
   }
 
   const recipientKey = await suite.kem.deserializePrivateKey(secretKeyBytes);
@@ -115,23 +136,28 @@ async function decrypt(encryptionSecretKey: Hex, ciphertext: Hex, aad: Uint8Arra
 }
 
 /**
- * Encrypts one signed domain transaction to the domain encryption public key.
+ * Encrypts one signed domain transaction to an encryption config of the domain. The hub sequences
+ * it only under the domain's active config.
  *
- * @param encryptionPubKey The domain's 32-byte X25519 public key.
- * @param domainChainId    The domain the transaction will be sequenced to.
- * @param rawTransaction   A signed transaction, as `signTransaction` returns it.
+ * @param config         The domain's encryption config, as `readEncryptionConfig` returns it.
+ * @param domainChainId  The domain the transaction will be sequenced to.
+ * @param rawTransaction A signed transaction, as `signTransaction` returns it.
  * @returns The `rlpTx` argument to pass to `sequenceToDomain`: `keyId[4] || enc[32] || AEAD(rawTransaction)`.
+ * @throws {EncryptionError} For a scheme other than `HPKE_X25519_HKDF_SHA256_AES_128_GCM` and for
+ *   a key that is not one of it.
  */
 export async function encryptTransaction(
-  encryptionPubKey: Hex,
+  config: EncryptionConfig,
   domainChainId: bigint,
   rawTransaction: Hex,
 ): Promise<Hex> {
-  return encrypt(encryptionPubKey, hexToBytes(rawTransaction), transactionAssociatedData(domainChainId));
+  const aad = transactionAssociatedData(domainChainId, config.keyId);
+  return encrypt(config, hexToBytes(rawTransaction), aad);
 }
 
 /**
- * Authenticates and decrypts one ciphertext produced by {@link encryptTransaction}.
+ * Authenticates and decrypts one ciphertext produced by {@link encryptTransaction} for the
+ * `HPKE_X25519_HKDF_SHA256_AES_128_GCM` config that `keyId` names.
  *
  * Provided for tests and local tooling; in production this runs inside the domain
  * execution client, which is the only holder of the encryption secret key.
@@ -140,11 +166,13 @@ export async function encryptTransaction(
  */
 export async function decryptTransaction(
   encryptionSecretKey: Hex,
+  keyId: number,
   domainChainId: bigint,
   ciphertext: Hex,
 ): Promise<Hex> {
   try {
-    const plaintext = await decrypt(encryptionSecretKey, ciphertext, transactionAssociatedData(domainChainId));
+    const aad = transactionAssociatedData(domainChainId, keyId);
+    const plaintext = await decrypt(encryptionSecretKey, keyId, ciphertext, aad);
     const rawTransaction = bytesToHex(plaintext);
     plaintext.fill(0);
     return rawTransaction;

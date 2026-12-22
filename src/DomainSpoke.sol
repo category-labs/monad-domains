@@ -7,6 +7,7 @@ import {IDomainMessageReceiver} from "./interfaces/IDomainMessageReceiver.sol";
 import {IDomainAccessPolicy} from "./interfaces/IDomainAccessControl.sol";
 import {IDomainEncryption, DOMAIN_ENCRYPTION_PRECOMPILE} from "./interfaces/IDomainEncryption.sol";
 import {MessageLib} from "./libraries/MessageLib.sol";
+import {EncryptionConfig} from "./libraries/EncryptionConfig.sol";
 
 contract DomainSpoke is IDomainSpoke {
     /// @notice The hub address is zero.
@@ -30,8 +31,15 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Hub address bound into every outbound message ID.
     address public immutable HUB;
 
+    /// @dev A domain's active encryption config and the key ID that names it; `keyId` is zero
+    /// until the hub sends one.
+    struct ActiveEncryptionConfig {
+        uint32 keyId;
+        EncryptionConfig config;
+    }
+
     // Storage layout: the domain RPC reads `policyOwners` (slot 2) and `logReaders` (slot 6),
-    // the encryption precompile reads `encryptionPubKeys` (slot 7) and the execution client
+    // the encryption precompile reads `encryptionConfigs` (slot 7) and the execution client
     // reads `allowlists` (slot 8) and `allowlistEnforced` (slot 9) directly from state, so these
     // declarations must not be reordered.
 
@@ -52,8 +60,8 @@ contract DomainSpoke is IDomainSpoke {
     /// @notice Accounts besides the policy owner that the domain RPC lets read every log of a
     /// contract.
     mapping(address target => mapping(address reader => bool allowed)) public logReaders;
-    /// @notice Encryption public key of each other domain, as the hub last sent it.
-    mapping(uint64 domainChainId => bytes32 encryptionPubKey) public encryptionPubKeys;
+    /// @notice Active encryption config of each other domain, as the hub last sent it.
+    mapping(uint64 domainChainId => ActiveEncryptionConfig config) public encryptionConfigs;
     /// @notice Accounts on each allowlist, as the hub's updates left them.
     mapping(MessageLib.Allowlist list => mapping(address account => bool allowed)) public allowlists;
     /// @notice Whether each allowlist is enforced; one that is not admits every account.
@@ -212,7 +220,7 @@ contract DomainSpoke is IDomainSpoke {
     // Hub messages to this spoke
     // ---------------------------------------------------------------------
 
-    /// @notice Stores an encryption public key or applies an allowlist update the hub sent.
+    /// @notice Stores an encryption config or applies an allowlist update the hub sent.
     /// Reached only through this spoke's own delivery of a message whose source is the L1 and
     /// whose sender is the hub.
     function onDomainMessage(uint64 sourceChainId, address from, bytes calldata data) external {
@@ -221,9 +229,10 @@ contract DomainSpoke is IDomainSpoke {
         if (MessageLib.isAllowlistUpdate(data)) {
             _updateAllowlist(MessageLib.decodeAllowlistUpdate(data));
         } else {
-            (uint64 domainChainId, bytes32 encryptionPubKey) = MessageLib.decodeEncryptionPubKey(data);
-            encryptionPubKeys[domainChainId] = encryptionPubKey;
-            emit EncryptionPubKeySet(domainChainId, encryptionPubKey);
+            (uint64 domainChainId, uint32 keyId, EncryptionConfig memory config) =
+                MessageLib.decodeEncryptionConfig(data);
+            encryptionConfigs[domainChainId] = ActiveEncryptionConfig(keyId, config);
+            emit EncryptionConfigSet(domainChainId, keyId, config);
         }
     }
 
@@ -258,7 +267,7 @@ contract DomainSpoke is IDomainSpoke {
             bytes32 salt = IDomainEncryption(DOMAIN_ENCRYPTION_PRECOMPILE).salt();
             return _recordDomainMessage(destinationChainId, msg.sender, to, data, salt);
         }
-        require(encryptionPubKeys[destinationChainId] != bytes32(0), NoEncryptionPubKey(destinationChainId));
+        require(encryptionConfigs[destinationChainId].keyId != 0, NoEncryptionConfig(destinationChainId));
         // The sender travels inside the sealed plaintext, so the envelope names nobody. The
         // ciphertext already hides the content, so the envelope carries no salt.
         bytes memory plaintext = MessageLib.encodePlaintext(msg.sender, to, data);

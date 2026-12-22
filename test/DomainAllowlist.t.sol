@@ -118,15 +118,6 @@ contract DomainAllowlistTest is DomainTestBase {
         _deliver(_send(_update(list, enforced, added, removed)));
     }
 
-    /// @dev Intrinsic gas of a transaction with `input` as its data, which its gas limit pays
-    /// before any of it reaches the spoke.
-    function _intrinsicGas(bytes memory input) internal pure returns (uint256 gas) {
-        gas = 21_000;
-        for (uint256 i = 0; i < input.length; i++) {
-            gas += input[i] == 0 ? 4 : 16;
-        }
-    }
-
     // ---------------------------------------------------------------------
     // Hub: approving an update
     // ---------------------------------------------------------------------
@@ -438,7 +429,8 @@ contract DomainAllowlistTest is DomainTestBase {
         spoke.relayL1Message(message);
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
         assertEq(spoke.nextAllowlistNonce(), 0);
-        assertEq(spoke.encryptionPubKeys(0), bytes32(0));
+        (uint32 keyId,) = spoke.encryptionConfigs(0);
+        assertEq(keyId, 0);
     }
 
     function test_failedAllowlistUpdateIsRetryable() public {

@@ -15,16 +15,17 @@ import {
   Allowlist,
   decodeAllowlistUpdate,
   decodePlaintext,
-  decodeEncryptionPubKey,
+  decodeEncryptionConfig,
   encodeAllowlistUpdate,
   encodePlaintext,
   encodeTransfer,
-  encodeEncryptionPubKey,
+  encodeEncryptionConfig,
   hashDomainMessage,
   hashMessage,
   type DomainMessage,
   type Message,
 } from "../src/message.js";
+import { EncryptionScheme } from "../src/encryption.js";
 import { getProof, root, verify } from "../src/merkle.js";
 import { proveMessage, type RecordedMessage } from "../src/prover.js";
 import { inputQueueStateSlot, stateTransitionDigest } from "../src/checkpoint.js";
@@ -232,11 +233,15 @@ test("encodePlaintext matches MessageLib.encodePlaintext", () => {
   assert.deepEqual(decodePlaintext(encoded), plaintext);
 });
 
-test("encodeEncryptionPubKey matches MessageLib.encodeEncryptionPubKey", () => {
-  const encryptionPubKey = keccak256(toHex("encryption public key"));
-  const data = encodeEncryptionPubKey(8888n, encryptionPubKey);
-  assert.equal(keccak256(data), "0xcf2f0b0b81bc8ae68309ecf2788871d9aa7960d10c7be08381788e5b37e5a24a");
-  assert.deepEqual(decodeEncryptionPubKey(data), { domainChainId: 8888n, encryptionPubKey });
+test("encodeEncryptionConfig matches MessageLib.encodeEncryptionConfig", () => {
+  const config = {
+    keyId: 2,
+    scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM,
+    publicKey: keccak256(toHex("encryption public key")),
+  };
+  const data = encodeEncryptionConfig(8888n, config);
+  assert.equal(keccak256(data), "0x4c66eeba9a88acc68025a36e9ac505d1483c8939d42e5d5ab906d4a1e9afb252");
+  assert.deepEqual(decodeEncryptionConfig(data), { domainChainId: 8888n, config });
 });
 
 /** Allowlist update vector: nonce 3, the deployers list, enforced, adding 0x1000 and 0x2000 and removing 0x3000. */

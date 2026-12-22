@@ -27,7 +27,7 @@ import {
   domainAccessTokenSource,
   signDomainAccessToken,
 } from "../src/chain.js";
-import { decryptTransaction, generateEncryptionKeyPair } from "../src/encryption.js";
+import { decryptTransaction, EncryptionScheme, generateEncryptionKeyPair } from "../src/encryption.js";
 import {
   estimateDomainGas,
   HUB_INPUT_GAS_HEADROOM,
@@ -54,7 +54,7 @@ const account = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478c
 const HUB_ABI = parseAbi([
   "function DOMAIN_GAS_PRICE() view returns (uint256)",
   "function minSequencingFee(uint256 payloadLength) pure returns (uint256)",
-  "function encryptionPubKeys(uint64 domainChainId) view returns (bytes)",
+  "function activeEncryptionConfig(uint64 domainChainId) view returns (uint32 keyId, (uint8 scheme, bytes publicKey) config)",
   "function sequenceToDomain(uint64 domainChainId, bytes rlpTx) payable",
 ]);
 const TOKEN_ABI = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
@@ -77,7 +77,10 @@ function client(handlers: Record<string, (params: unknown[]) => unknown>) {
   return { calls, transport, client: createPublicClient({ transport }) as PublicClient };
 }
 
-/** An L1 whose hub has `encryptionPubKey` registered for the domain. */
+/** Key ID of the domain's active encryption config on the hub. */
+const ACTIVE_KEY_ID = 3;
+
+/** An L1 whose hub has `encryptionPubKey` as the domain's active config, or no config for it. */
 function l1Rpc(encryptionPubKey: Hex = "0x") {
   return client({
     eth_call: ([call]) => {
@@ -89,8 +92,15 @@ function l1Rpc(encryptionPubKey: Hex = "0x") {
           return encodeFunctionResult({ abi: HUB_ABI, functionName, result: GAS_PRICE });
         case "minSequencingFee":
           return encodeFunctionResult({ abi: HUB_ABI, functionName, result: minSequencingFee(args[0]) });
-        case "encryptionPubKeys":
-          return encodeFunctionResult({ abi: HUB_ABI, functionName, result: encryptionPubKey });
+        case "activeEncryptionConfig":
+          return encodeFunctionResult({
+            abi: HUB_ABI,
+            functionName,
+            result: [
+              encryptionPubKey === "0x" ? 0 : ACTIVE_KEY_ID,
+              { scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM, publicKey: encryptionPubKey },
+            ],
+          });
         default:
           throw new Error(`unexpected hub call: ${functionName}`);
       }
@@ -240,7 +250,7 @@ test("sequencing hands the hub the ciphertext of the signed transaction with the
   assert.equal(request.from.toLowerCase(), L1_PAYER);
   assert.equal(request.to.toLowerCase(), HUB);
   assert.equal(domainChainId, DOMAIN);
-  assert.equal(await decryptTransaction(keys.secretKey, DOMAIN, rlpTx), rawTransaction);
+  assert.equal(await decryptTransaction(keys.secretKey, ACTIVE_KEY_ID, DOMAIN, rlpTx), rawTransaction);
   assert.equal(BigInt(request.value), 500_000n * GAS_PRICE);
   assert.equal(BigInt(request.gas), L1_GAS_ESTIMATE + HUB_INPUT_GAS_HEADROOM);
   assert.deepEqual(result, {
@@ -287,7 +297,7 @@ test("sequencing refuses a transaction the domain would drop or fail", async () 
   );
   const legacy = { type: "legacy", chainId: Number(DOMAIN), nonce: 0, to: TOKEN, gas: 21_000n } as const;
   await assert.rejects(sequence(await sign({ ...legacy, gasPrice: GAS_PRICE - 1n })), /below the domain gas price/);
-  await assert.rejects(sequence(signed, DOMAIN, keyless), /domain has no encryption public key/);
+  await assert.rejects(sequence(signed, DOMAIN, keyless), /has no encryption config/);
   assert.ok(![...l1.calls, ...keyless.calls].some((call) => call.method === "eth_sendTransaction"));
 });
 
@@ -307,7 +317,10 @@ test("sequencing takes a legacy transaction that offers the domain gas price", a
   const { fee } = await sequenceToDomain({ l1: l1.client, wallet, hub: HUB, domainChainId: DOMAIN, rawTransaction });
 
   assert.equal(fee, 500_000n * GAS_PRICE);
-  assert.equal(await decryptTransaction(keys.secretKey, DOMAIN, sequencedCall(l1.calls).rlpTx), rawTransaction);
+  assert.equal(
+    await decryptTransaction(keys.secretKey, ACTIVE_KEY_ID, DOMAIN, sequencedCall(l1.calls).rlpTx),
+    rawTransaction,
+  );
 });
 
 test("sequencing sends from a wallet on the hub's chain and refuses one on another", async () => {
@@ -383,7 +396,7 @@ test("a transaction is not signed for a wallet or a domain that cannot sequence 
   );
   await assert.rejects(
     send(keyless, createWalletClient({ account: L1_PAYER, transport: keyless.transport })),
-    /domain has no encryption public key/,
+    /has no encryption config/,
   );
   assert.equal(sign.mock.callCount(), 0);
 
@@ -433,7 +446,12 @@ test("a contract write is prepared, signed by the domain account and sequenced b
   });
 
   const { request, rlpTx } = sequencedCall(l1.calls);
-  const rawTransaction = (await decryptTransaction(keys.secretKey, DOMAIN, rlpTx)) as TransactionSerializedEIP1559;
+  const rawTransaction = (await decryptTransaction(
+    keys.secretKey,
+    ACTIVE_KEY_ID,
+    DOMAIN,
+    rlpTx,
+  )) as TransactionSerializedEIP1559;
   assert.equal(result.rawTransaction, rawTransaction);
   assert.equal(result.domainTxHash, keccak256(rawTransaction));
   assert.equal(await recoverTransactionAddress({ serializedTransaction: rawTransaction }), account.address);
@@ -479,11 +497,15 @@ test("a plain domain transaction goes the same way", async () => {
     account,
     data: "0x6001",
     gas: 80_000n,
-    encryptionPubKey: keys.publicKey,
+    encryptionConfig: {
+      keyId: 9,
+      scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM,
+      publicKey: keys.publicKey,
+    },
   });
 
   const { rlpTx } = sequencedCall(l1.calls);
-  assert.equal(await decryptTransaction(keys.secretKey, DOMAIN, rlpTx), result.rawTransaction);
+  assert.equal(await decryptTransaction(keys.secretKey, 9, DOMAIN, rlpTx), result.rawTransaction);
   const transaction = parseTransaction(result.rawTransaction);
   assert.equal(transaction.to, undefined);
   assert.equal(transaction.data, "0x6001");

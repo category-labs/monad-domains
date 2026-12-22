@@ -6,9 +6,9 @@ import { EncryptionError } from "./encryption.js";
  * Conversions between the two encodings of a domain encryption key.
  *
  * The domain execution client loads the encryption SECRET key from an unencrypted PKCS#8 PEM
- * file. Senders pass the encryption PUBLIC key to `encryptTransaction` as its raw 32 bytes, and
- * the offchain decrypt helpers take the raw 32-byte secret key. These helpers move between the
- * two so a key generated on either side can be used on the other.
+ * file. The domain's encryption config on the hub holds the encryption PUBLIC key as its raw 32
+ * bytes, and the offchain decrypt helpers take the raw 32-byte secret key. These helpers move
+ * between the two so a key generated on either side can be used on the other.
  */
 
 /** An encryption keypair in every encoding the system needs. */
@@ -17,7 +17,7 @@ export interface EncryptionKeyFiles {
   privateKeyPem: string;
   /** SubjectPublicKeyInfo PEM, for distribution alongside the hex form. */
   publicKeyPem: string;
-  /** 32-byte X25519 public key — what senders pass to `encryptTransaction`. */
+  /** 32-byte X25519 public key — what the domain's encryption config holds. */
   publicKey: Hex;
   /** 32-byte X25519 secret key — what the offchain decrypt helpers take. */
   secretKey: Hex;

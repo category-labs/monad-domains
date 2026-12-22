@@ -9,9 +9,11 @@ address constant DOMAIN_ENCRYPTION_PRECOMPILE = 0x000000000000000000000000000000
 /// derived from the domain's secret seed: every node computes the same value and nobody without
 /// the seed can predict it.
 interface IDomainEncryption {
-    /// @notice Encrypts `plaintext` to the encryption public key the spoke holds for
-    /// `destinationChainId`, bound to this domain, the destination and `sequenceNumber` so that
-    /// it opens only as that message. Reverts if the spoke holds no such key.
+    /// @notice Encrypts `plaintext` to the encryption config the spoke holds for
+    /// `destinationChainId`, bound to this domain, the destination, `sequenceNumber` and the
+    /// config's key ID so that it opens only as that message. The ciphertext leads with the key
+    /// ID as four big-endian bytes. Reverts if the spoke holds no config for the destination, or
+    /// one whose scheme the client does not implement.
     function sealMessage(uint64 destinationChainId, uint256 sequenceNumber, bytes calldata plaintext)
         external
         returns (bytes memory ciphertext);
