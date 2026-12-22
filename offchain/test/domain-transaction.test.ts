@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MlKem768 } from "@hpke/ml-kem";
 import {
+  bytesToHex,
   createPublicClient,
   createWalletClient,
   custom,
@@ -79,9 +81,10 @@ function client(handlers: Record<string, (params: unknown[]) => unknown>) {
 
 /** Key ID of the domain's active encryption config on the hub. */
 const ACTIVE_KEY_ID = 3;
+const ACTIVE_CONFIG = { keyId: ACTIVE_KEY_ID, scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM };
 
 /** An L1 whose hub has `encryptionPubKey` as the domain's active config, or no config for it. */
-function l1Rpc(encryptionPubKey: Hex = "0x") {
+function l1Rpc(encryptionPubKey: Hex = "0x", scheme: number = EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM) {
   return client({
     eth_call: ([call]) => {
       const { to, data } = call as { to: Address; data: Hex };
@@ -96,10 +99,7 @@ function l1Rpc(encryptionPubKey: Hex = "0x") {
           return encodeFunctionResult({
             abi: HUB_ABI,
             functionName,
-            result: [
-              encryptionPubKey === "0x" ? 0 : ACTIVE_KEY_ID,
-              { scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM, publicKey: encryptionPubKey },
-            ],
+            result: [encryptionPubKey === "0x" ? 0 : ACTIVE_KEY_ID, { scheme, publicKey: encryptionPubKey }],
           });
         default:
           throw new Error(`unexpected hub call: ${functionName}`);
@@ -250,7 +250,7 @@ test("sequencing hands the hub the ciphertext of the signed transaction with the
   assert.equal(request.from.toLowerCase(), L1_PAYER);
   assert.equal(request.to.toLowerCase(), HUB);
   assert.equal(domainChainId, DOMAIN);
-  assert.equal(await decryptTransaction(keys.secretKey, ACTIVE_KEY_ID, DOMAIN, rlpTx), rawTransaction);
+  assert.equal(await decryptTransaction(keys.secretKey, ACTIVE_CONFIG, DOMAIN, rlpTx), rawTransaction);
   assert.equal(BigInt(request.value), 500_000n * GAS_PRICE);
   assert.equal(BigInt(request.gas), L1_GAS_ESTIMATE + HUB_INPUT_GAS_HEADROOM);
   assert.deepEqual(result, {
@@ -271,6 +271,24 @@ test("sequencing pays the hub's minimum when the transaction's gas costs less", 
   const { request, rlpTx } = sequencedCall(l1.calls);
   assert.equal(fee, minSequencingFee(BigInt(size(rlpTx))));
   assert.equal(BigInt(request.value), fee);
+});
+
+test("sequencing seals to an ML-KEM-768 active config and pays for its larger payload", async () => {
+  const kem = new MlKem768();
+  const keypair = await kem.generateKeyPair();
+  const publicKey = bytesToHex(new Uint8Array(await kem.serializePublicKey(keypair.publicKey)));
+  const secretKey = bytesToHex(new Uint8Array(await kem.serializePrivateKey(keypair.privateKey)));
+  const l1 = l1Rpc(publicKey, EncryptionScheme.HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM);
+  const wallet = createWalletClient({ account: L1_PAYER, transport: l1.transport });
+  const rawTransaction = await account.signTransaction({ ...DOMAIN_TRANSFER, gas: 21_000n });
+
+  const { fee } = await sequenceToDomain({ l1: l1.client, wallet, hub: HUB, domainChainId: DOMAIN, rawTransaction });
+
+  const { rlpTx } = sequencedCall(l1.calls);
+  const config = { keyId: ACTIVE_KEY_ID, scheme: EncryptionScheme.HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM };
+  assert.equal(await decryptTransaction(secretKey, config, DOMAIN, rlpTx), rawTransaction);
+  assert.equal(size(rlpTx), 4 + 1088 + size(rawTransaction) + 16);
+  assert.equal(fee, minSequencingFee(BigInt(size(rlpTx))));
 });
 
 test("sequencing refuses a transaction the domain would drop or fail", async () => {
@@ -318,7 +336,7 @@ test("sequencing takes a legacy transaction that offers the domain gas price", a
 
   assert.equal(fee, 500_000n * GAS_PRICE);
   assert.equal(
-    await decryptTransaction(keys.secretKey, ACTIVE_KEY_ID, DOMAIN, sequencedCall(l1.calls).rlpTx),
+    await decryptTransaction(keys.secretKey, ACTIVE_CONFIG, DOMAIN, sequencedCall(l1.calls).rlpTx),
     rawTransaction,
   );
 });
@@ -448,7 +466,7 @@ test("a contract write is prepared, signed by the domain account and sequenced b
   const { request, rlpTx } = sequencedCall(l1.calls);
   const rawTransaction = (await decryptTransaction(
     keys.secretKey,
-    ACTIVE_KEY_ID,
+    ACTIVE_CONFIG,
     DOMAIN,
     rlpTx,
   )) as TransactionSerializedEIP1559;
@@ -505,7 +523,10 @@ test("a plain domain transaction goes the same way", async () => {
   });
 
   const { rlpTx } = sequencedCall(l1.calls);
-  assert.equal(await decryptTransaction(keys.secretKey, 9, DOMAIN, rlpTx), result.rawTransaction);
+  assert.equal(
+    await decryptTransaction(keys.secretKey, { ...ACTIVE_CONFIG, keyId: 9 }, DOMAIN, rlpTx),
+    result.rawTransaction,
+  );
   const transaction = parseTransaction(result.rawTransaction);
   assert.equal(transaction.to, undefined);
   assert.equal(transaction.data, "0x6001");

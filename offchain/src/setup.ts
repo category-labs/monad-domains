@@ -18,7 +18,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { loadArtifact } from "./artifacts.js";
 import { DOMAIN_SPOKE, fetchL1Chain } from "./chain.js";
-import { encryptTransaction, EncryptionScheme, type EncryptionConfig } from "./encryption.js";
+import { encryptionPublicKeySize, encryptTransaction, EncryptionScheme, type EncryptionConfig } from "./encryption.js";
 import { domainFeeCaps, HUB_INPUT_GAS_HEADROOM, readDomainGasPrice } from "./sequence.js";
 
 const HUB_REGISTRATION_ABI = parseAbi([
@@ -70,14 +70,19 @@ export interface SetupConfig {
   /** Gas limit for each seeded domain creation transaction, paid for on the L1. Default 5_000_000. */
   domainGas?: bigint;
   /**
-   * Domain encryption public key (32-byte X25519 public key). Registered on the hub as the
-   * domain's first encryption config, under the `HPKE_X25519_HKDF_SHA256_AES_128_GCM` scheme, so
-   * senders can read it, and used here to pass the seeded creation transactions to
-   * `sequenceToDomain` as HPKE ciphertext, which the domain execution client decrypts before
-   * executing. Required by the execution client, which is started with the domain's receiver key
-   * (`monad-domain --domain <id> <key.pem>`) and drops plaintext.
+   * Domain encryption public key, of `encryptionScheme`. Registered on the hub as the domain's
+   * first encryption config, so senders can read it, and used here to pass the seeded creation
+   * transactions to `sequenceToDomain` as HPKE ciphertext, which the domain execution client
+   * decrypts before executing. Required by the execution client, which is started with the
+   * domain's receiver key (`monad-domain --domain <id> <key.pem>`) and drops plaintext.
    */
   encryptionPubKey?: Hex;
+  /**
+   * Scheme of the domain's encryption config, a number of `EncryptionScheme`. Default
+   * `HPKE_X25519_HKDF_SHA256_AES_128_GCM`, whose key is a 32-byte X25519 public key;
+   * `HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM` takes a 1184-byte ML-KEM-768 public key.
+   */
+  encryptionScheme?: number;
 }
 
 export interface SetupResult {
@@ -123,6 +128,7 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     checkpointInterval = 5n,
     maxUnattestedPeriods = 50,
     encryptionPubKey,
+    encryptionScheme = EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM,
   } = config;
 
   if (!isHex(salt) || salt.length !== 66) throw new Error("setup: salt must be a 32-byte hex string");
@@ -134,13 +140,17 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
     throw new Error("setup: quorum must be a majority of the validators (2 * quorum > validators.length)");
   }
   if (checkpointInterval <= 0n) throw new Error("setup: checkpointInterval must be positive");
+  const encryptionPubKeySize = encryptionPublicKeySize(encryptionScheme);
+  if (encryptionPubKeySize === undefined) throw new Error(`setup: unsupported encryptionScheme ${encryptionScheme}`);
   if (
     !encryptionPubKey ||
     !isHex(encryptionPubKey) ||
-    size(encryptionPubKey) !== 32 ||
+    size(encryptionPubKey) !== encryptionPubKeySize ||
     hexToBigInt(encryptionPubKey) === 0n
   ) {
-    throw new Error("setup: encryptionPubKey must be a 32-byte X25519 public key, not all zero");
+    throw new Error(
+      `setup: encryptionPubKey must be a ${encryptionPubKeySize}-byte public key of its scheme, not all zero`,
+    );
   }
   if (!Number.isInteger(maxUnattestedPeriods) || maxUnattestedPeriods < 1 || maxUnattestedPeriods > 50) {
     throw new Error("setup: maxUnattestedPeriods must be in [1, 50]");
@@ -237,7 +247,7 @@ export async function setupDomain(config: SetupConfig): Promise<SetupResult> {
       validators,
       quorum,
       feeRecipient,
-      { scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM, publicKey: encryptionPubKey },
+      { scheme: encryptionScheme, publicKey: encryptionPubKey },
       checkpointInterval,
       maxUnattestedPeriods,
     ],

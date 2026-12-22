@@ -51,6 +51,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     /// @notice Gas an allowlist update's delivery needs per account it adds or removes, beyond
     /// its payload: the spoke's storage write for a new account.
     uint256 public constant ALLOWLIST_GAS_PER_ACCOUNT = 32_000;
+    /// @notice Gas an encryption config's delivery needs per 32-byte word of its public key,
+    /// beyond its payload: the spoke's storage write for the word.
+    uint256 public constant ENCRYPTION_CONFIG_GAS_PER_KEY_WORD = 20_000;
     /// @notice Most gas each domain may sell per L1 block, across sequencing and messages.
     uint256 public constant DOMAIN_BLOCK_GAS_LIMIT = 150_000_000;
     /// @notice Most input queue words each domain's inputs may take per L1 block: a tenth of
@@ -403,15 +406,15 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
 
     function sendEncryptionConfig(uint64 domainChainId, uint64 keyChainId) external payable {
         uint32 keyId = InputQueue.activeKeyId(_registeredConfig(keyChainId, InputQueue.base(keyChainId)));
+        EncryptionConfig memory config = _configs[keyChainId].encryptionConfigs[keyId];
+        bytes memory data = MessageLib.encodeEncryptionConfig(keyChainId, keyId, config);
+        // A partly filled word costs the spoke a whole storage write.
+        // forge-lint: disable-next-line(divide-before-multiply)
+        uint256 keyGas = ENCRYPTION_CONFIG_GAS_PER_KEY_WORD * ((config.publicKey.length + 31) / 32);
+        uint256 minFee = minDeliveryFee(data.length) + keyGas * DOMAIN_GAS_PRICE;
+        require(msg.value >= minFee, DeliveryFeeTooLow(minFee));
         // The hub itself is the sender, which is how the spoke recognizes the hub's own messages.
-        _sendL1Message(
-            domainChainId,
-            SafeCast.toUint64(block.chainid),
-            address(this),
-            DOMAIN_SPOKE,
-            MessageLib.encodeEncryptionConfig(keyChainId, keyId, _configs[keyChainId].encryptionConfigs[keyId]),
-            msg.value
-        );
+        _sendL1Message(domainChainId, SafeCast.toUint64(block.chainid), address(this), DOMAIN_SPOKE, data, msg.value);
     }
 
     /// @dev Charges `fee` for the delivery, assigns the next delivery nonce of `domainChainId`,

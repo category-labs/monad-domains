@@ -56,6 +56,11 @@ contract DomainMessagingTest is DomainTestBase {
         );
     }
 
+    function _registerMlKem768(bytes32 salt) internal returns (uint64 chainId) {
+        chainId = hub.deriveChainId(address(this), salt);
+        hub.registerDomain(salt, _validators(), 2, feeRecipient, _mlKem768Config(chainId), 1, MAX_UNATTESTED_PERIODS);
+    }
+
     // ---------------------------------------------------------------------
     // Registration
     // ---------------------------------------------------------------------
@@ -170,6 +175,31 @@ contract DomainMessagingTest is DomainTestBase {
 
         vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
         _register("fee", feeRecipient, new bytes(32), 1);
+
+        vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
+        _register("fee", feeRecipient, _mlKem768Config(feeChainId).publicKey, 1);
+    }
+
+    function test_register_rejectsAnMlKem768KeyOfAnotherLength() public {
+        bytes[4] memory keys = [bytes(""), ENCRYPTION_PUB_KEY, new bytes(1183), new bytes(1185)];
+        for (uint256 i = 0; i < keys.length; i++) {
+            EncryptionConfig memory config =
+                EncryptionConfig(EncryptionScheme.HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM, keys[i]);
+            vm.expectRevert(IDomainHub.InvalidEncryptionPubKey.selector);
+            hub.registerDomain("fee", _validators(), 2, feeRecipient, config, 1, MAX_UNATTESTED_PERIODS);
+        }
+    }
+
+    function test_register_acceptsAnMlKem768Config() public {
+        EncryptionConfig memory config = _mlKem768Config(feeChainId);
+        vm.expectEmit(true, false, false, true, address(hub));
+        emit IDomainHub.EncryptionConfigRegistered(feeChainId, KEY_ID, config);
+        assertEq(_registerMlKem768("fee"), feeChainId);
+
+        (uint32 keyId, EncryptionConfig memory active) = hub.activeEncryptionConfig(feeChainId);
+        assertEq(keyId, KEY_ID);
+        assertEq(uint8(active.scheme), uint8(EncryptionScheme.HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM));
+        assertEq(active.publicKey, config.publicKey);
     }
 
     function test_register_rejectsAnUnknownEncryptionScheme() public {
@@ -180,7 +210,7 @@ contract DomainMessagingTest is DomainTestBase {
         // The config's scheme is the first word of the tuple the fifth argument points to.
         uint256 scheme = 4 + uint256(bytes32(_slice(registration, 4 + 4 * 32)));
         assertEq(bytes32(_slice(registration, scheme)), bytes32(0));
-        registration[scheme + 31] = 0x01;
+        registration[scheme + 31] = 0x02;
         (bool registered,) = address(hub).call(registration);
         assertFalse(registered);
         assertFalse(hub.isDomainRegistered(feeChainId));
@@ -423,13 +453,23 @@ contract DomainMessagingTest is DomainTestBase {
         hub.sendEncryptionConfig{value: DELIVERY_FEE}(9999, otherChainId);
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DomainNotRegistered.selector, uint64(9999)));
         hub.sendEncryptionConfig{value: DELIVERY_FEE}(CHAIN_ID, 9999);
-        uint256 minimum = hub.minDeliveryFee(
-            MessageLib.encodeEncryptionConfig(otherChainId, KEY_ID, _encryptionConfig(otherChainId)).length
-        );
+        // A 32-byte key is one word of a 192-byte payload.
+        uint256 minimum = hub.minDeliveryFee(192) + hub.ENCRYPTION_CONFIG_GAS_PER_KEY_WORD() * hub.DOMAIN_GAS_PRICE();
         vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
         hub.sendEncryptionConfig{value: minimum - 1}(CHAIN_ID, otherChainId);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 0);
         hub.sendEncryptionConfig{value: minimum}(CHAIN_ID, otherChainId);
+        assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
+    }
+
+    function test_sendEncryptionConfig_chargesForEachWordOfAnMlKem768Key() public {
+        uint64 mlKemChainId = _registerMlKem768("ml-kem");
+        // A 1184-byte key is 37 words of a 1344-byte payload.
+        uint256 minimum =
+            hub.minDeliveryFee(1344) + 37 * hub.ENCRYPTION_CONFIG_GAS_PER_KEY_WORD() * hub.DOMAIN_GAS_PRICE();
+        vm.expectRevert(abi.encodeWithSelector(IDomainHub.DeliveryFeeTooLow.selector, minimum));
+        hub.sendEncryptionConfig{value: minimum - 1}(CHAIN_ID, mlKemChainId);
+        hub.sendEncryptionConfig{value: minimum}(CHAIN_ID, mlKemChainId);
         assertEq(hub.l1MessageCounts(CHAIN_ID), 1);
     }
 
@@ -885,9 +925,29 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(vm.load(address(spoke), keccak256(abi.encode(slot + 2))), bytes32(ENCRYPTION_PUB_KEY));
     }
 
+    function test_encryptionConfigStorageSlots_mlKem768() public {
+        uint64 destination = 0x510000004eaf;
+        uint256 slot = uint256(keccak256(abi.encode(uint256(destination), uint256(7))));
+        EncryptionConfig memory config = _mlKem768Config(destination);
+
+        _deliverFromHub(MessageLib.encodeEncryptionConfig(destination, KEY_ID, config), 0);
+        assertEq(
+            uint256(vm.load(address(spoke), bytes32(slot + 1))),
+            uint8(EncryptionScheme.HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM)
+        );
+        // A 1184-byte key: twice its length plus one, and its 37 words from the hash of that slot.
+        assertEq(uint256(vm.load(address(spoke), bytes32(slot + 2))), 2369);
+        uint256 first = uint256(keccak256(abi.encode(slot + 2)));
+        bytes memory stored;
+        for (uint256 i = 0; i < 37; i++) {
+            stored = bytes.concat(stored, vm.load(address(spoke), bytes32(first + i)));
+        }
+        assertEq(stored, config.publicKey);
+    }
+
     function test_onDomainMessage_rejectsAConfigOfAnUnknownScheme() public {
         MessageLib.Message memory message =
-            _deliverFromHub(abi.encode(otherChainId, KEY_ID, uint8(1), ENCRYPTION_PUB_KEY), 0);
+            _deliverFromHub(abi.encode(otherChainId, KEY_ID, uint8(2), ENCRYPTION_PUB_KEY), 0);
         assertTrue(spoke.failedL1Messages(MessageLib.hashMessage(message)));
         assertEq(_heldKeyId(otherChainId), 0);
     }
@@ -921,10 +981,11 @@ contract DomainMessagingTest is DomainTestBase {
         assertEq(_heldKeyId(otherChainId), KEY_ID);
     }
 
-    /// @dev Delivers `keyChainId`'s config with the gas the hub's minimum fee for it buys.
-    function _assertConfigDeliveryFits(uint64 keyChainId) internal {
-        bytes memory data = MessageLib.encodeEncryptionConfig(keyChainId, KEY_ID, _encryptionConfig(keyChainId));
-        uint256 gasBought = hub.minDeliveryFee(data.length) / hub.DOMAIN_GAS_PRICE();
+    /// @dev Delivers `config` as `keyChainId`'s with the gas the hub's minimum fee for it buys.
+    function _assertConfigDeliveryFits(uint64 keyChainId, EncryptionConfig memory config) internal {
+        bytes memory data = MessageLib.encodeEncryptionConfig(keyChainId, KEY_ID, config);
+        uint256 gasBought = hub.minDeliveryFee(data.length) / hub.DOMAIN_GAS_PRICE()
+            + hub.ENCRYPTION_CONFIG_GAS_PER_KEY_WORD() * ((config.publicKey.length + 31) / 32);
         MessageLib.Message memory message = MessageLib.Message({
             sourceChainId: uint64(block.chainid),
             destinationChainId: CHAIN_ID,
@@ -942,14 +1003,22 @@ contract DomainMessagingTest is DomainTestBase {
     }
 
     function test_encryptionConfigDeliveryFitsInTheGasItsFeeBuys() public {
-        _assertConfigDeliveryFits(otherChainId);
+        _assertConfigDeliveryFits(otherChainId, _encryptionConfig(otherChainId));
     }
 
     /// @dev A domain whose entry on the spoke spans two storage pages.
     function test_encryptionConfigDeliveryFitsAcrossStoragePages() public {
         uint64 spanning = 68;
         assertEq(uint256(keccak256(abi.encode(uint256(spanning), uint256(7)))) % 128, 127);
-        _assertConfigDeliveryFits(spanning);
+        _assertConfigDeliveryFits(spanning, _encryptionConfig(spanning));
+    }
+
+    /// @dev The same domain, whose 37 key words also span two storage pages.
+    function test_mlKem768ConfigDeliveryFitsAcrossStoragePages() public {
+        uint64 spanning = 68;
+        uint256 entry = uint256(keccak256(abi.encode(uint256(spanning), uint256(7))));
+        assertGt(uint256(keccak256(abi.encode(entry + 2))) % 128, 128 - 37);
+        _assertConfigDeliveryFits(spanning, _mlKem768Config(spanning));
     }
 
     function test_retryL1Message_wrapsEmptyRevertAndOutOfGasUnderErc7751() public {
@@ -1072,28 +1141,38 @@ contract DomainMessagingTest is DomainTestBase {
 
     function test_sendDomainMessage_sealsDomainBoundMessagesThroughThePrecompile() public {
         _registerDomain(hub, "other", K1);
-        _deliverEncryptionConfig(hub, spoke, otherChainId);
+        _assertSealsTo(otherChainId, _encryptionConfig(otherChainId));
+    }
+
+    function test_sendDomainMessage_sealsToAnMlKem768Config() public {
+        uint64 mlKemChainId = _registerMlKem768("ml-kem");
+        _assertSealsTo(mlKemChainId, _mlKem768Config(mlKemChainId));
+    }
+
+    /// @dev Sends the spoke `destination`'s config through the hub, then a message to it.
+    function _assertSealsTo(uint64 destination, EncryptionConfig memory config) internal {
+        _deliverEncryptionConfig(hub, spoke, destination);
         // No sender, target or salt; the data is (alice, bob, 0xcafe) sealed by this spoke for
-        // otherChainId under nonce 0 with otherChainId's config, as the mock seals it: led by
-        // the config's key ID.
+        // the destination under nonce 0 with the destination's config, as the mock seals it: led
+        // by the config's key ID.
         bytes memory ciphertext = abi.encodePacked(
             KEY_ID,
             abi.encode(
                 MockDomainEncryption.Sealed({
                     sealer: address(spoke),
                     sourceChainId: CHAIN_ID,
-                    destinationChainId: otherChainId,
+                    destinationChainId: destination,
                     sequenceNumber: 0,
                     keyId: KEY_ID,
-                    scheme: uint8(EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM),
-                    publicKey: _encryptionConfig(otherChainId).publicKey,
+                    scheme: uint8(config.scheme),
+                    publicKey: config.publicKey,
                     plaintext: MessageLib.encodePlaintext(alice, bob, hex"cafe")
                 })
             )
         );
         MessageLib.DomainMessage memory message = MessageLib.DomainMessage({
             sourceChainId: CHAIN_ID,
-            destinationChainId: otherChainId,
+            destinationChainId: destination,
             from: address(0),
             to: address(0),
             sourceNonce: 0,
@@ -1105,7 +1184,7 @@ contract DomainMessagingTest is DomainTestBase {
         vm.expectEmit(address(spoke));
         emit IDomainSpoke.DomainMessageRecorded(expectedHash, abi.encode(message));
         vm.prank(alice);
-        bytes32 messageId = spoke.sendDomainMessage(otherChainId, bob, hex"cafe");
+        bytes32 messageId = spoke.sendDomainMessage(destination, bob, hex"cafe");
 
         assertEq(messageId, expectedHash);
         assertEq(spoke.domainMessageIds(0), expectedHash);

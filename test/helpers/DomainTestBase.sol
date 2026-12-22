@@ -196,6 +196,16 @@ abstract contract DomainTestBase is Test {
         return EncryptionConfig({scheme: EncryptionScheme.HPKE_X25519_HKDF_SHA256_AES_128_GCM, publicKey: publicKey});
     }
 
+    /// @dev A domain-specific `HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM` config: 1184 bytes, the
+    /// size of an ML-KEM-768 public key.
+    function _mlKem768Config(uint64 chainId) internal pure returns (EncryptionConfig memory config) {
+        config.scheme = EncryptionScheme.HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM;
+        for (uint256 i = 0; i < 37; i++) {
+            config.publicKey =
+                bytes.concat(config.publicKey, keccak256(abi.encode("ML-KEM-768 public key", chainId, i)));
+        }
+    }
+
     /// @dev A transaction the hub sequences for a domain: its active key ID, then `body`.
     function _sealed(bytes memory body) internal pure returns (bytes memory) {
         return abi.encodePacked(KEY_ID, body);
