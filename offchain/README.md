@@ -82,25 +82,28 @@ Every domain transaction handed to `sequenceToDomain` is encrypted to the domain
 *encryption config*, a scheme and a public key the hub names by a key ID, so the L1 only ever
 sees ciphertext and the domain execution client — the holder of the encryption secret key —
 decrypts before executing. The hub reverts a transaction that does not lead with the active key
-ID. `src/encryption.ts` implements the only scheme, `HPKE_X25519_HKDF_SHA256_AES_128_GCM`: the fixed
-RFC 9180 Base-mode profile the client expects.
+ID. `src/encryption.ts` implements both schemes, `HPKE_X25519_HKDF_SHA256_AES_128_GCM` and
+`HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM`: fixed RFC 9180 Base-mode profiles that differ in the KEM.
 
-- KEM `DHKEM(X25519, HKDF-SHA256)`, KDF `HKDF-SHA256`, AEAD `AES-128-GCM`
+- KEM `DHKEM(X25519, HKDF-SHA256)` or ML-KEM-768, KDF `HKDF-SHA256`, AEAD `AES-128-GCM`
 - empty `info`, associated data = `abi.encode("monad-transaction-encryption-v1", uint64 domainChainId, uint32 keyId)`
-- payload = `keyId[4] || enc[32] || AEAD(signed_transaction)`, where `keyId` is the config's key
-  ID, 1 for the config a domain registers with; the domain still indexes the transaction by the
-  hash of its plaintext bytes
+- payload = `keyId[4] || enc || AEAD(signed_transaction)`, where `keyId` is the config's key
+  ID, 1 for the config a domain registers with, and `enc` is 32 bytes under
+  `HPKE_X25519_HKDF_SHA256_AES_128_GCM` and 1088 under `HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM`;
+  the domain still indexes the transaction by the hash of its plaintext bytes
 
 The execution client and senders must use the exact same associated data.
 
-`npm run setup` registers `ENCRYPTION_PUB_KEY` as the domain's `HPKE_X25519_HKDF_SHA256_AES_128_GCM`
-config and encrypts the deployment transactions to it. `npm run sequence` reads the active config
-from the hub (`readEncryptionConfig`) and rejects a domain without one instead of sending
-plaintext. The domain's execution client holds the receiver key
-(`monad-domain --domain <id> <key.pem>`), decrypts every payload and drops plaintext.
+`npm run setup` registers `ENCRYPTION_PUB_KEY` as the domain's config, under `ENCRYPTION_SCHEME`
+(`HPKE_X25519_HKDF_SHA256_AES_128_GCM` unless set), and encrypts the deployment transactions to it.
+A domain's config is not replaced, so register only a scheme its execution client implements.
+`npm run sequence` reads the active config from the hub (`readEncryptionConfig`) and rejects a
+domain without one instead of sending plaintext. The domain's execution client holds the receiver
+key (`monad-domain --domain <id> <key.pem>`), decrypts every payload and drops plaintext.
 
-The two sides use different key encodings — the client loads an unencrypted PKCS#8 PEM, senders
-use the raw 32-byte public key — and `npm run encryption-key` bridges them:
+For `HPKE_X25519_HKDF_SHA256_AES_128_GCM` the two sides use different key encodings — the client
+loads an unencrypted PKCS#8 PEM, senders use the raw 32-byte public key — and
+`npm run encryption-key` bridges them:
 
 ```sh
 npm run encryption-key -- generate domain-85679.pem   # new key: writes the PEM (mode 0600), prints ENCRYPTION_PUB_KEY
@@ -166,7 +169,8 @@ same precompile. The hub forwards the envelope as an
 `EncryptedMessageRecorded` delivery carrying only the ciphertext, which the destination client
 opens into `(from, to, data)` before deriving the system transaction. A
 spoke learns another domain's active config through `hub.sendEncryptionConfig(domainChainId, keyChainId)`,
-which anyone may call for the delivery fee: the hub records the config as an L1 message from itself
+which anyone may call for a delivery fee that also pays for the spoke storing the key: the hub
+records the config as an L1 message from itself
 and the spoke stores it only from such a delivery. Sending to a domain whose config the spoke does
 not hold reverts.
 Tracking a sealed message on its destination needs its plaintext, the `{ from, to, data }` it was

@@ -109,7 +109,8 @@ interface IDomainHub {
     /// @notice The maximum number of unattested periods must be between 1 and `limit`.
     error InvalidMaxUnattestedPeriods(uint8 limit);
     /// @notice The encryption public key is not one of its scheme: for
-    /// `HPKE_X25519_HKDF_SHA256_AES_128_GCM`, 32 bytes that are not all zero.
+    /// `HPKE_X25519_HKDF_SHA256_AES_128_GCM`, 32 bytes that are not all zero; for
+    /// `HPKE_ML_KEM_768_HKDF_SHA256_AES_128_GCM`, 1184 bytes.
     error InvalidEncryptionPubKey();
     /// @notice The validator set contains the zero address.
     error ZeroValidator();
@@ -363,9 +364,10 @@ interface IDomainHub {
     /// @notice Sends `keyChainId`'s active encryption config to the spoke of `domainChainId`,
     /// at `DOMAIN_SPOKE`, as an L1 message from the hub itself, carrying
     /// `MessageLib.encodeEncryptionConfig(keyChainId, keyId, config)`. Anyone may call it;
-    /// `msg.value` is the delivery fee. The spoke accepts the config only from a delivery whose
-    /// source is the L1 and whose sender is the hub. MUST reject an unregistered
-    /// `domainChainId` or `keyChainId`.
+    /// `msg.value` is the delivery fee, at least `minDeliveryFee` of that payload plus the gas
+    /// of the spoke's storage write for each 32-byte word of the public key. The spoke accepts
+    /// the config only from a delivery whose source is the L1 and whose sender is the hub. MUST
+    /// reject an unregistered `domainChainId` or `keyChainId`.
     function sendEncryptionConfig(uint64 domainChainId, uint64 keyChainId) external payable;
 
     /// @notice Number of deliveries recorded for `domainChainId`, L1 messages and forwarded

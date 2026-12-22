@@ -38,6 +38,7 @@ export {
   encryptTransaction,
   generateEncryptionKeyPair,
   type EncryptionConfig,
+  type EncryptionConfigId,
   type EncryptionKeyPair,
 } from "./encryption.js";
 export {
