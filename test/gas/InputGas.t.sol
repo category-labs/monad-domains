@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {console} from "forge-std/console.sol";
 import {DomainHub} from "../../src/DomainHub.sol";
+import {InputQueue} from "../../src/libraries/InputQueue.sol";
 import {MessageLib} from "../../src/libraries/MessageLib.sol";
 import {DomainTestBase} from "../helpers/DomainTestBase.sol";
 
@@ -77,25 +78,31 @@ contract InputGasTest is DomainTestBase {
         if (vm.load(address(hub), bytes32(base + 2)) == 0) base = 0;
     }
 
+    /// @dev Writes a nonzero filler into any zero slot in `[start, end)`.
+    function _primeSlots(uint256 start, uint256 end) internal {
+        uint256 free;
+        assembly {
+            free := mload(0x40)
+        }
+        for (uint256 slot = start; slot < end; slot++) {
+            if (vm.load(address(hub), bytes32(slot)) == 0) {
+                vm.store(address(hub), bytes32(slot), bytes32(uint256(1)));
+            }
+            // Free the cheatcodes' memory, which Monad limits per transaction.
+            assembly {
+                mstore(0x40, free)
+            }
+        }
+    }
+
     /// @dev Puts the hub in its long-run state: every word of the checkpoint table and the
     /// ring already nonzero, as after their first lap, and the domain's bookkeeping slots
     /// written by earlier calls.
     function _steadyState() internal {
         uint256 base = _queue();
         if (base != 0) {
-            uint256 free;
-            assembly {
-                free := mload(0x40)
-            }
-            for (uint256 i = 3; i < 128 + (1 << 17); i++) {
-                if (vm.load(address(hub), bytes32(base + i)) == 0) {
-                    vm.store(address(hub), bytes32(base + i), bytes32(uint256(1)));
-                }
-                // Free the cheatcodes' memory, which Monad limits per transaction.
-                assembly {
-                    mstore(0x40, free)
-                }
-            }
+            _primeSlots(base + 3, base + InputQueue.DOMAIN_STATE);
+            _primeSlots(base + 128, base + 128 + InputQueue.CAPACITY);
         }
         _send(DomainHub.sequenceToDomain.selector, abi.encode(CHAIN_ID, _bytes(100, 0)), 100_000, true);
         _send(DomainHub.sendL1Message.selector, abi.encode(CHAIN_ID, bob, _bytes(100, 0)), 300_000, true);

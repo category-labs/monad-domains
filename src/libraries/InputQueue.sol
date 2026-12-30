@@ -16,7 +16,7 @@ import {IDomainHub} from "../interfaces/IDomain.sol";
 ///   base + 2        config: `zero(184) | maxUnattestedPeriods(8) | checkpointInterval(64)`
 ///   base + 3..52    checkpoint table: `zero(128) | period(64) | position(64)`, the item of
 ///                   period `p` at `base + 3 + p % 50`
-///   base + 53..127  unused
+///   base + 53..127  per-domain hub state (`DomainHub.DomainState`), sharing the first MIP-8 page
 ///   base + 128..    data ring of `CAPACITY` words, word `i` at `base + 128 + i % CAPACITY`
 ///
 /// `head` and `tail` count the words ever written and released. The ring holds entries back
@@ -56,6 +56,8 @@ library InputQueue {
     uint256 internal constant STATE = 1;
     uint256 private constant CONFIG = 2;
     uint256 private constant TABLE = 3;
+    /// @dev First slot on page 0 reserved for `DomainHub.DomainState` (75 slots: `base + 53..127`).
+    uint256 internal constant DOMAIN_STATE = TABLE + MAX_PERIODS;
     uint256 private constant DATA = 128;
 
     uint256 private constant CHUNK_TAG = 1 << 248;
