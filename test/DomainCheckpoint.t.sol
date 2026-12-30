@@ -22,6 +22,8 @@ contract DomainCheckpointTest is DomainTestBase {
     /// @dev Pinned by the execution client's scanner (private_domain_scanner.cpp).
     bytes32 internal constant DOMAIN_STATE_UPDATED_SIGNATURE =
         0x430254339a03e208e4f6cfb37d6928ba19f2f6315b1680dbecfba7e622f8c838;
+    bytes32 internal constant DOMAIN_HUB_STORAGE_LOCATION =
+        0x82e00bc44b5d7f541e263c2ba49ba410dd18567b57ae615ff0119e673cba0d00;
 
     DomainHub internal hub;
     DomainSpoke internal spoke;
@@ -83,8 +85,9 @@ contract DomainCheckpointTest is DomainTestBase {
 
         _submit(10, root, anchor, K2);
         assertEq(hub.blockHashes(CHAIN_ID), root);
-        // The execution client reads the hash from storage: `blockHashes` is slot 3.
-        assertEq(vm.load(address(hub), keccak256(abi.encode(CHAIN_ID, uint256(3)))), root);
+        // The execution client reads the hash from storage: `blockHashes` is at offset 1 of
+        // `DomainHubStorage` (`erc7201:monad.domains.storage.DomainHub`).
+        assertEq(vm.load(address(hub), keccak256(abi.encode(CHAIN_ID, uint256(DOMAIN_HUB_STORAGE_LOCATION) + 1))), root);
         assertTrue(hub.domainAnchors(CHAIN_ID, anchor));
         assertEq(hub.stateNonces(CHAIN_ID), 1);
         assertEq(hub.domainBlockNumbers(CHAIN_ID), 10);
