@@ -355,7 +355,8 @@ contract DomainAccessControlTest is DomainTestBase {
         address implementation = spoke.deployContract(type(TestERC20).creationCode, policyOwner);
         bytes memory data = abi.encodeCall(IERC20.allowance, (alice, bob));
         _policy(implementation, denyAll);
-        // Delegated execution in the token's context is governed by the token's policy alone.
+        // The spoke itself looks up the policy by `context` alone (the execution client checks
+        // both `recipient` and `code_address` separately for delegated/borrowed-code frames).
         assertTrue(_canCall(spoke, alice, token, data));
         assertFalse(_canCall(spoke, alice, implementation, data));
         _policy(token, allowAll);

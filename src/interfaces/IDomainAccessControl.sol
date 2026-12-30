@@ -8,7 +8,8 @@ import {MessageLib} from "../libraries/MessageLib.sol";
 interface IDomainAccessPolicy {
     /// @notice Verdict for one proposed call frame, evaluated without executing it.
     /// @param caller Effective msg.sender in the proposed execution frame.
-    /// @param context Address whose storage/balance the code will use (address(this)).
+    /// @param context Address whose policy is queried (`msg.recipient`, and also `msg.code_address`
+    /// when a frame runs borrowed or delegated code).
     /// @param data Original calldata of the proposed call.
     /// @dev Reached through a static call within the client's stipend (50,000 gas for the
     /// whole check). The client denies any call the policy makes, so decide from storage and
@@ -84,7 +85,8 @@ interface IDomainAccessControl {
     function accessPolicies(address target) external view returns (address);
 
     /// @notice Verdict of the policy named for `context`; true without one.
-    /// @dev Callable only by the execution client's synthetic self-call (`msg.sender == address(this)`).
+    /// @dev Enforces `msg.sender == address(this)` to match the execution client's synthetic
+    /// self-call convention (RPC simulation additionally relies on authenticated caller binding).
     function canCall(address caller, address context, bytes calldata data) external view returns (bool);
 
     /// @notice Policy-owner-only. Grant or revoke `reader`'s read access, enforced by the
