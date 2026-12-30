@@ -9,6 +9,7 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {DomainHub} from "../src/DomainHub.sol";
 import {DomainSpoke} from "../src/DomainSpoke.sol";
+import {InputQueue} from "../src/libraries/InputQueue.sol";
 import {MessageLib} from "../src/libraries/MessageLib.sol";
 import {MerkleTreeLib} from "./helpers/MerkleTreeLib.sol";
 import {DomainTestBase} from "./helpers/DomainTestBase.sol";
@@ -310,19 +311,17 @@ contract DomainHubUpgradeTest is DomainTestBase {
     // Storage layout
     // ---------------------------------------------------------------------
 
-    function test_erc7201NamespaceMatchesFormulaAndHoldsHubState() public {
+    function test_erc7201NamespaceMatchesFormulaAndHoldsHubWideState() public {
         bytes32 expected =
             keccak256(abi.encode(uint256(keccak256("monad.domains.storage.DomainHub")) - 1)) & ~bytes32(uint256(0xff));
         assertEq(expected, DOMAIN_HUB_STORAGE_LOCATION);
-        assertEq(uint256(expected) % 256, 0);
+        // ERC-7201 zeroes the low byte, so the namespace starts on a 128-slot MIP-8 page boundary.
+        assertEq(uint256(expected) % 128, 0);
 
         uint256 base = uint256(expected);
-        uint256 seqFee = _sequencingFee(4);
-        vm.prank(alice);
-        hub.sequenceToDomain{value: seqFee}(CHAIN_ID, hex"deadbeef");
+        uint64 votedChainId = _registerDomain(hub, "erc7201", _keys(VALIDATOR_KEY, VALIDATOR_KEY_2), 2);
 
         DomainReceiverMock receiver = new DomainReceiverMock(hub);
-        receiver.setFailure(true);
         MessageLib.DomainMessage memory message = MessageLib.DomainMessage({
             sourceChainId: CHAIN_ID,
             destinationChainId: uint64(block.chainid),
@@ -333,59 +332,144 @@ contract DomainHubUpgradeTest is DomainTestBase {
             data: hex"cafe"
         });
         bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(hub));
-        bytes32 root = keccak256("root");
-        _attest(hub, CHAIN_ID, 100, root, messageHash, _keys(VALIDATOR_KEY));
-        assertFalse(hub.relayDomainMessage(message, messageHash, new bytes32[](0)));
-        _updateAllowlist();
+        _attest(hub, CHAIN_ID, 100, keccak256("root"), messageHash, _keys(VALIDATOR_KEY));
 
-        uint64 votedChainId = _registerDomain(hub, "erc7201", _keys(VALIDATOR_KEY, VALIDATOR_KEY_2), 2);
-        vm.roll(111);
-        bytes32 digest = hub.stateTransitionDigest(votedChainId, 110, keccak256("v"), bytes32(0));
+        // Slot base + 0: domainAnchors[chainId][anchor]
+        bytes32 anchorSlot = keccak256(abi.encode(messageHash, keccak256(abi.encode(CHAIN_ID, base))));
+        assertEq(vm.load(address(hub), anchorSlot), bytes32(uint256(1)));
+
+        // Slot base + 1: messageStatus[sourceChainId][messageHash]
+        bytes32 statusSlot = keccak256(abi.encode(messageHash, keccak256(abi.encode(CHAIN_ID, base + 1))));
+        assertEq(vm.load(address(hub), statusSlot), bytes32(uint256(0)));
+        assertTrue(hub.relayDomainMessage(message, messageHash, new bytes32[](0)));
+        assertEq(vm.load(address(hub), statusSlot), bytes32(uint256(1)));
+
+        // Slot base + 2: stateVotes[digest], base + 3: hasVotedFor[digest][validator]
+        bytes32 digest = hub.stateTransitionDigest(votedChainId, 100, keccak256("v"), bytes32(0));
         hub.submitStateSignature(
             votedChainId,
-            110,
+            100,
             keccak256("v"),
             bytes32(0),
-            _signTransition(hub, votedChainId, 110, keccak256("v"), bytes32(0), VALIDATOR_KEY)
+            _signTransition(hub, votedChainId, 100, keccak256("v"), bytes32(0), VALIDATOR_KEY)
         );
+        assertEq(vm.load(address(hub), keccak256(abi.encode(digest, base + 2))), bytes32(uint256(1)));
+        bytes32 votedSlot = keccak256(abi.encode(vm.addr(VALIDATOR_KEY), keccak256(abi.encode(digest, base + 3))));
+        assertEq(vm.load(address(hub), votedSlot), bytes32(uint256(1)));
+    }
 
-        // +0: configs[CHAIN_ID] (packed checkpointInterval | maxUnattestedPeriods | feeRecipient, quorum at +1)
-        uint256 configBase = uint256(keccak256(abi.encode(CHAIN_ID, base)));
-        assertEq(uint256(vm.load(address(hub), bytes32(configBase + 1))), 1);
-        // +1: blockHashes[CHAIN_ID]
-        assertEq(vm.load(address(hub), keccak256(abi.encode(CHAIN_ID, base + 1))), root);
-        // +2: domainAnchors[CHAIN_ID][anchor]
-        assertEq(
-            vm.load(address(hub), keccak256(abi.encode(messageHash, keccak256(abi.encode(CHAIN_ID, base + 2))))),
-            bytes32(uint256(1))
-        );
-        // +3: relayedDomainMessages[CHAIN_ID][messageHash]
-        assertEq(
-            vm.load(address(hub), keccak256(abi.encode(messageHash, keccak256(abi.encode(CHAIN_ID, base + 3))))),
-            bytes32(uint256(1))
-        );
-        // +4: failedDomainMessages[CHAIN_ID][messageHash]
-        assertEq(
-            vm.load(address(hub), keccak256(abi.encode(messageHash, keccak256(abi.encode(CHAIN_ID, base + 4))))),
-            bytes32(uint256(1))
-        );
-        // +5: stateNonces[CHAIN_ID]
-        assertEq(uint256(vm.load(address(hub), keccak256(abi.encode(CHAIN_ID, base + 5)))), 1);
-        // +6: domainBlockNumbers[CHAIN_ID]
-        assertEq(uint256(vm.load(address(hub), keccak256(abi.encode(CHAIN_ID, base + 6)))), 100);
-        // +7: stateVotes[digest]
-        assertEq(vm.load(address(hub), keccak256(abi.encode(digest, base + 7))), bytes32(uint256(1)));
-        // +8: hasVotedFor[digest][validator]
-        assertEq(
-            vm.load(
-                address(hub), keccak256(abi.encode(vm.addr(VALIDATOR_KEY), keccak256(abi.encode(digest, base + 8))))
-            ),
-            bytes32(uint256(1))
-        );
-        // +9: accruedFees[CHAIN_ID]
-        assertEq(uint256(vm.load(address(hub), keccak256(abi.encode(CHAIN_ID, base + 9)))), seqFee + DELIVERY_FEE);
-        // +10: allowlistNonces[CHAIN_ID]
-        assertEq(uint256(vm.load(address(hub), keccak256(abi.encode(CHAIN_ID, base + 10)))), 1);
+    function test_messageStatusTransitionsUseOneSlot() public {
+        DomainReceiverMock receiver = new DomainReceiverMock(hub);
+        receiver.setFailure(true);
+        MessageLib.DomainMessage memory message = MessageLib.DomainMessage({
+            sourceChainId: CHAIN_ID,
+            destinationChainId: uint64(block.chainid),
+            from: alice,
+            to: address(receiver),
+            sourceNonce: 7,
+            salt: TEST_SALT,
+            data: hex"beef"
+        });
+        bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(hub));
+        _attest(hub, CHAIN_ID, 100, keccak256("root"), messageHash, _keys(VALIDATOR_KEY));
+
+        uint256 statusBase = uint256(DOMAIN_HUB_STORAGE_LOCATION) + 1;
+        bytes32 statusSlot = keccak256(abi.encode(messageHash, keccak256(abi.encode(CHAIN_ID, statusBase))));
+        assertEq(vm.load(address(hub), statusSlot), bytes32(uint256(0)));
+
+        // Recording a failed callback updates only the single messageStatus slot (Unrelayed -> Relayed -> Failed).
+        vm.record();
+        assertFalse(hub.relayDomainMessage(message, messageHash, new bytes32[](0)));
+        (, bytes32[] memory writes) = vm.accesses(address(hub));
+        assertGt(writes.length, 0);
+        for (uint256 i = 0; i < writes.length; i++) {
+            assertEq(writes[i], statusSlot);
+        }
+        assertEq(vm.load(address(hub), statusSlot), bytes32(uint256(2)));
+        assertTrue(hub.relayedDomainMessages(CHAIN_ID, messageHash));
+        assertTrue(hub.failedDomainMessages(CHAIN_ID, messageHash));
+
+        // A failing retry rolls back to Failed (2).
+        vm.expectRevert();
+        hub.retryDomainMessage(message);
+        assertEq(vm.load(address(hub), statusSlot), bytes32(uint256(2)));
+
+        // A succeeding retry transitions that same slot back to Relayed (1).
+        receiver.setFailure(false);
+        hub.retryDomainMessage(message);
+        assertEq(vm.load(address(hub), statusSlot), bytes32(uint256(1)));
+        assertTrue(hub.relayedDomainMessages(CHAIN_ID, messageHash));
+        assertFalse(hub.failedDomainMessages(CHAIN_ID, messageHash));
+    }
+
+    function test_domainStateSharesInputQueueFirstPage() public {
+        assertEq(InputQueue.DOMAIN_STATE, 53);
+
+        uint64 domainId = hub.deriveChainId(address(this), "page0");
+        bytes memory pubKey = _encryptionPubKey(domainId);
+        uint256[] memory keys = _keys(VALIDATOR_KEY, VALIDATOR_KEY_2);
+        hub.registerDomain("page0", _addresses(keys), 2, bob, pubKey, CHECKPOINT_INTERVAL, 7);
+
+        uint256 seqFee = _sequencingFee(4);
+        vm.prank(alice);
+        hub.sequenceToDomain{value: seqFee}(domainId, hex"deadbeef");
+
+        bytes32 root = keccak256("page0 root");
+        _attest(hub, domainId, 110, root, bytes32(0), keys);
+
+        {
+            MessageLib.AllowlistUpdate memory update = MessageLib.AllowlistUpdate({
+                nonce: 0,
+                list: MessageLib.Allowlist.Senders,
+                enforced: true,
+                added: new address[](0),
+                removed: new address[](0)
+            });
+            bytes32 digest = hub.allowlistUpdateDigest(domainId, update);
+            (uint256 firstKey, uint256 secondKey) = vm.addr(VALIDATOR_KEY) < vm.addr(VALIDATOR_KEY_2)
+                ? (VALIDATOR_KEY, VALIDATOR_KEY_2)
+                : (VALIDATOR_KEY_2, VALIDATOR_KEY);
+            bytes[] memory sigs = new bytes[](2);
+            (uint8 v, bytes32 r, bytes32 s) = vm.sign(firstKey, digest);
+            sigs[0] = abi.encodePacked(r, s, v);
+            (v, r, s) = vm.sign(secondKey, digest);
+            sigs[1] = abi.encodePacked(r, s, v);
+            hub.updateAllowlist{value: DELIVERY_FEE}(domainId, update, sigs);
+        }
+
+        uint256 base = _queueBase(domainId);
+        uint256 page = base / 128;
+        assertEq(base % 128, 0);
+
+        // Pin every DomainState slot offset on page 0 (base + 53..61).
+        assertEq(vm.load(address(hub), bytes32(base + 53)), root);
+        assertEq(uint256(vm.load(address(hub), bytes32(base + 54))), seqFee + DELIVERY_FEE);
+        assertEq(uint256(vm.load(address(hub), bytes32(base + 55))), 1);
+        assertEq(uint256(vm.load(address(hub), bytes32(base + 56))), 1);
+        assertEq(uint256(vm.load(address(hub), bytes32(base + 57))), (uint256(110) << 160) | uint256(uint160(bob)));
+        assertEq(uint256(vm.load(address(hub), bytes32(base + 58))), 2);
+        assertEq(uint256(vm.load(address(hub), bytes32(base + 59))), pubKey.length * 2 + 1);
+        assertEq(vm.load(address(hub), keccak256(abi.encode(base + 59))), bytes32(pubKey));
+        assertEq(uint256(vm.load(address(hub), bytes32(base + 60))), 2);
+
+        // Dynamic array elements and validator membership mapping rooted at base + 60 and base + 61.
+        address v1 = vm.addr(VALIDATOR_KEY);
+        address v2 = vm.addr(VALIDATOR_KEY_2);
+        uint256 validatorsData = uint256(keccak256(abi.encode(base + 60)));
+        assertEq(address(uint160(uint256(vm.load(address(hub), bytes32(validatorsData))))), v1);
+        assertEq(address(uint160(uint256(vm.load(address(hub), bytes32(validatorsData + 1))))), v2);
+        assertEq(vm.load(address(hub), keccak256(abi.encode(v1, base + 61))), bytes32(uint256(1)));
+        assertEq(vm.load(address(hub), keccak256(abi.encode(v2, base + 61))), bytes32(uint256(1)));
+        assertEq(vm.load(address(hub), keccak256(abi.encode(stranger, base + 61))), bytes32(uint256(0)));
+
+        // Every InputQueue header/table slot and DomainState slot lives on MIP-8 page 0.
+        for (uint256 i = 0; i <= 61; i++) {
+            assertEq((base + i) / 128, page);
+        }
+        // Remaining 66 slots on page 0 stay unused for future upgrades.
+        for (uint256 i = 62; i < 128; i++) {
+            assertEq(vm.load(address(hub), bytes32(base + i)), bytes32(0));
+        }
     }
 
     function test_hubWritesNoSequentialSlotsAndIsolatesSubclassStorage() public {
