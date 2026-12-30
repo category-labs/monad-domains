@@ -16,8 +16,10 @@ import {InputQueue} from "./libraries/InputQueue.sol";
 /// @notice Implementation behind the hub's ERC-1967 proxy (UUPS): the proxy's address is the
 /// hub's and its storage holds the hub's state. The owner replaces the implementation with
 /// `upgradeToAndCall`.
-/// @dev An upgrade must keep the storage layout and only append to it. What the constructor
-/// sets (the EIP-712 name and version, the slot number probe) belongs to the implementation.
+/// @dev Hub state lives in an ERC-7201 namespace (`DomainHubStorage`), isolating upgrades from
+/// inherited storage slots. An upgrade must keep the layout and only append to it. What the
+/// constructor sets (the EIP-712 name and version, the slot number probe) belongs to the
+/// implementation.
 contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     /// @notice The constructor could not deploy the slot number probe.
     error SlotNumberProbeNotDeployed();
@@ -77,34 +79,50 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         mapping(address account => bool) isValidator;
     }
 
-    /// @dev Registration of each domain, by chain id.
-    mapping(uint64 domainChainId => DomainConfig config) internal _configs;
-    /// @notice Latest attested block hash of each domain: of its last block at or before the
-    /// attested checkpoint. The hash commits to the domain's state root and to its earlier blocks.
-    mapping(uint64 domainChainId => bytes32 blockHash) public blockHashes;
-    /// @notice Attested batch roots of domain-origin messages, by source domain.
-    mapping(uint64 domainChainId => mapping(bytes32 anchor => bool attested)) public domainAnchors;
-    /// @notice Domain-origin messages already relayed, by source domain.
-    mapping(uint64 sourceChainId => mapping(bytes32 messageHash => bool relayed)) public relayedDomainMessages;
-    /// @notice L1 callbacks that failed and await a successful retry, by source domain.
-    mapping(uint64 sourceChainId => mapping(bytes32 messageHash => bool failed)) public failedDomainMessages;
-    /// @notice Monotonic per-domain transition counter bound into every digest, so a round's
-    /// signatures cannot be replayed against a later transition.
-    mapping(uint64 domainChainId => uint256 stateNonce) public stateNonces;
-    /// @notice L1 block number of the latest attested block hash, not the input queue's domain
-    /// block number; strictly increasing. Starts at the last scheduled height below the
-    /// registering L1 block.
-    mapping(uint64 domainChainId => uint64 blockNumber) public domainBlockNumbers;
-    /// @notice Votes accumulated for a proposal, keyed by its `stateTransitionDigest`.
-    mapping(bytes32 digest => uint256 votes) public stateVotes;
-    /// @notice Whether a validator has already voted for a proposal digest.
-    mapping(bytes32 digest => mapping(address validator => bool voted)) public hasVotedFor;
-    /// @notice Fees each domain has collected and its fee recipient has not yet been paid.
-    /// @dev Paying a fee only adds to this: the recipient is not called until `withdrawFees`, so
-    /// it cannot make a sequencing or message call revert.
-    mapping(uint64 domainChainId => uint256 fees) public accruedFees;
-    /// @notice Number of allowlist updates sent to each domain; the nonce the next one must carry.
-    mapping(uint64 domainChainId => uint256 nonce) public allowlistNonces;
+    /// @dev Hub state isolated in an ERC-7201 namespace.
+    /// @custom:storage-location erc7201:monad.domains.storage.DomainHub
+    struct DomainHubStorage {
+        /// @dev Registration of each domain, by chain id.
+        mapping(uint64 domainChainId => DomainConfig config) configs;
+        /// @dev Latest attested block hash of each domain: of its last block at or before the
+        /// attested checkpoint. The hash commits to the domain's state root and to its earlier
+        /// blocks.
+        mapping(uint64 domainChainId => bytes32 blockHash) blockHashes;
+        /// @dev Attested batch roots of domain-origin messages, by source domain.
+        mapping(uint64 domainChainId => mapping(bytes32 anchor => bool attested)) domainAnchors;
+        /// @dev Domain-origin messages already relayed, by source domain.
+        mapping(uint64 sourceChainId => mapping(bytes32 messageHash => bool relayed)) relayedDomainMessages;
+        /// @dev L1 callbacks that failed and await a successful retry, by source domain.
+        mapping(uint64 sourceChainId => mapping(bytes32 messageHash => bool failed)) failedDomainMessages;
+        /// @dev Monotonic per-domain transition counter bound into every digest, so a round's
+        /// signatures cannot be replayed against a later transition.
+        mapping(uint64 domainChainId => uint256 stateNonce) stateNonces;
+        /// @dev L1 block number of the latest attested block hash, not the input queue's domain
+        /// block number; strictly increasing. Starts at the last scheduled height below the
+        /// registering L1 block.
+        mapping(uint64 domainChainId => uint64 blockNumber) domainBlockNumbers;
+        /// @dev Votes accumulated for a proposal, keyed by its `stateTransitionDigest`.
+        mapping(bytes32 digest => uint256 votes) stateVotes;
+        /// @dev Whether a validator has already voted for a proposal digest.
+        mapping(bytes32 digest => mapping(address validator => bool voted)) hasVotedFor;
+        /// @dev Fees each domain has collected and its fee recipient has not yet been paid.
+        /// Paying a fee only adds to this: the recipient is not called until `withdrawFees`, so
+        /// it cannot make a sequencing or message call revert.
+        mapping(uint64 domainChainId => uint256 fees) accruedFees;
+        /// @dev Number of allowlist updates sent to each domain; the nonce the next one must
+        /// carry.
+        mapping(uint64 domainChainId => uint256 nonce) allowlistNonces;
+    }
+
+    // keccak256(abi.encode(uint256(keccak256("monad.domains.storage.DomainHub")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant DOMAIN_HUB_STORAGE_LOCATION =
+        0x82e00bc44b5d7f541e263c2ba49ba410dd18567b57ae615ff0119e673cba0d00;
+
+    function _getDomainHubStorage() private pure returns (DomainHubStorage storage $) {
+        assembly ("memory-safe") {
+            $.slot := DOMAIN_HUB_STORAGE_LOCATION
+        }
+    }
 
     constructor() EIP712("MonadDomainHub", "1") {
         // Runtime `SLOTNUM PUSH0 MSTORE PUSH1 32 PUSH0 RETURN` behind the init code that
@@ -173,11 +191,12 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         InputQueue.State memory state;
         _openBlock(queue, state, queueConfig, 0, 0);
         InputQueue.storeState(queue, state);
+        DomainHubStorage storage $ = _getDomainHubStorage();
         // The first checkpoint is the first scheduled height that covers the registering block.
         // forge-lint: disable-next-line(divide-before-multiply)
-        domainBlockNumbers[domainChainId] = uint64((block.number - 1) / checkpointInterval * checkpointInterval);
+        $.domainBlockNumbers[domainChainId] = uint64((block.number - 1) / checkpointInterval * checkpointInterval);
 
-        DomainConfig storage config = _configs[domainChainId];
+        DomainConfig storage config = $.configs[domainChainId];
         config.checkpointInterval = checkpointInterval;
         config.maxUnattestedPeriods = maxUnattestedPeriods_;
         config.feeRecipient = feeRecipient;
@@ -200,27 +219,67 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     function getValidators(uint64 domainChainId) external view returns (address[] memory) {
-        return _configs[domainChainId].validators;
+        return _getDomainHubStorage().configs[domainChainId].validators;
     }
 
     function quorums(uint64 domainChainId) external view returns (uint256) {
-        return _configs[domainChainId].quorum;
+        return _getDomainHubStorage().configs[domainChainId].quorum;
     }
 
     function feeRecipients(uint64 domainChainId) external view returns (address) {
-        return _configs[domainChainId].feeRecipient;
+        return _getDomainHubStorage().configs[domainChainId].feeRecipient;
     }
 
     function checkpointIntervals(uint64 domainChainId) external view returns (uint64) {
-        return _configs[domainChainId].checkpointInterval;
+        return _getDomainHubStorage().configs[domainChainId].checkpointInterval;
     }
 
     function maxUnattestedPeriods(uint64 domainChainId) external view returns (uint8) {
-        return _configs[domainChainId].maxUnattestedPeriods;
+        return _getDomainHubStorage().configs[domainChainId].maxUnattestedPeriods;
     }
 
     function encryptionPubKeys(uint64 domainChainId) external view returns (bytes memory) {
-        return _configs[domainChainId].encryptionPubKey;
+        return _getDomainHubStorage().configs[domainChainId].encryptionPubKey;
+    }
+
+    function blockHashes(uint64 domainChainId) external view returns (bytes32) {
+        return _getDomainHubStorage().blockHashes[domainChainId];
+    }
+
+    function domainAnchors(uint64 domainChainId, bytes32 anchor) external view returns (bool) {
+        return _getDomainHubStorage().domainAnchors[domainChainId][anchor];
+    }
+
+    function relayedDomainMessages(uint64 sourceChainId, bytes32 messageHash) external view returns (bool) {
+        return _getDomainHubStorage().relayedDomainMessages[sourceChainId][messageHash];
+    }
+
+    function failedDomainMessages(uint64 sourceChainId, bytes32 messageHash) external view returns (bool) {
+        return _getDomainHubStorage().failedDomainMessages[sourceChainId][messageHash];
+    }
+
+    function stateNonces(uint64 domainChainId) external view returns (uint256) {
+        return _getDomainHubStorage().stateNonces[domainChainId];
+    }
+
+    function domainBlockNumbers(uint64 domainChainId) external view returns (uint64) {
+        return _getDomainHubStorage().domainBlockNumbers[domainChainId];
+    }
+
+    function stateVotes(bytes32 digest) external view returns (uint256) {
+        return _getDomainHubStorage().stateVotes[digest];
+    }
+
+    function hasVotedFor(bytes32 digest, address validator) external view returns (bool) {
+        return _getDomainHubStorage().hasVotedFor[digest][validator];
+    }
+
+    function accruedFees(uint64 domainChainId) external view returns (uint256) {
+        return _getDomainHubStorage().accruedFees[domainChainId];
+    }
+
+    function allowlistNonces(uint64 domainChainId) external view returns (uint256) {
+        return _getDomainHubStorage().allowlistNonces[domainChainId];
     }
 
     // ---------------------------------------------------------------------
@@ -238,7 +297,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
                 abi.encode(
                     STATE_TRANSITION_TYPEHASH,
                     domainChainId,
-                    stateNonces[domainChainId],
+                    _getDomainHubStorage().stateNonces[domainChainId],
                     domainBlockNumber,
                     newBlockHash,
                     domainAnchor
@@ -254,32 +313,35 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         bytes32 domainAnchor,
         bytes calldata signature
     ) external {
-        DomainConfig storage config = _configs[domainChainId];
+        DomainHubStorage storage $ = _getDomainHubStorage();
+        DomainConfig storage config = $.configs[domainChainId];
         uint64 checkpointInterval = config.checkpointInterval;
         require(checkpointInterval != 0, DomainNotRegistered(domainChainId));
         {
-            uint64 latestBlockNumber = domainBlockNumbers[domainChainId];
+            uint64 latestBlockNumber = $.domainBlockNumbers[domainChainId];
             require(domainBlockNumber > latestBlockNumber, StaleBlockNumber(latestBlockNumber));
         }
         require(domainBlockNumber < block.number, BlockNumberNotInPast(block.number));
         require(domainBlockNumber % checkpointInterval == 0, BlockNumberOffSchedule(checkpointInterval));
 
-        bytes32 digest = stateTransitionDigest(domainChainId, domainBlockNumber, newBlockHash, domainAnchor);
-        address signer = ECDSA.recoverCalldata(digest, signature);
-        require(config.isValidator[signer], NotValidator(signer));
-        require(!hasVotedFor[digest][signer], AlreadyVoted(signer));
-
-        hasVotedFor[digest][signer] = true;
-        uint256 votes = ++stateVotes[digest];
-        emit StateSignatureSubmitted(domainChainId, signer, domainBlockNumber, newBlockHash, domainAnchor, votes);
+        uint256 votes;
+        {
+            bytes32 digest = stateTransitionDigest(domainChainId, domainBlockNumber, newBlockHash, domainAnchor);
+            address signer = ECDSA.recoverCalldata(digest, signature);
+            require(config.isValidator[signer], NotValidator(signer));
+            require(!$.hasVotedFor[digest][signer], AlreadyVoted(signer));
+            $.hasVotedFor[digest][signer] = true;
+            votes = ++$.stateVotes[digest];
+            emit StateSignatureSubmitted(domainChainId, signer, domainBlockNumber, newBlockHash, domainAnchor, votes);
+        }
 
         // Advance exactly once, when the vote count first reaches quorum. The subsequent
         // stateNonce bump changes the digest, so this proposal can never be revisited.
         if (votes == config.quorum) {
-            uint256 nonce = stateNonces[domainChainId]++;
-            blockHashes[domainChainId] = newBlockHash;
-            if (domainAnchor != bytes32(0)) domainAnchors[domainChainId][domainAnchor] = true;
-            domainBlockNumbers[domainChainId] = domainBlockNumber;
+            uint256 nonce = $.stateNonces[domainChainId]++;
+            $.blockHashes[domainChainId] = newBlockHash;
+            if (domainAnchor != bytes32(0)) $.domainAnchors[domainChainId][domainAnchor] = true;
+            $.domainBlockNumbers[domainChainId] = domainBlockNumber;
             // The attested state covers every input up to this height: stop holding them.
             uint256 queue = InputQueue.base(domainChainId);
             uint64 latestL1Block = InputQueue.latestL1Block(InputQueue.loadLatest(queue));
@@ -312,10 +374,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             require(message.salt == bytes32(0), EncryptedMessageWithSalt());
         }
         bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(this));
-        require(!relayedDomainMessages[message.sourceChainId][messageHash], MessageAlreadyRelayed());
-        require(domainAnchors[message.sourceChainId][anchor], UnknownAnchor());
+        DomainHubStorage storage $ = _getDomainHubStorage();
+        require(!$.relayedDomainMessages[message.sourceChainId][messageHash], MessageAlreadyRelayed());
+        require($.domainAnchors[message.sourceChainId][anchor], UnknownAnchor());
         require(MerkleProof.verifyCalldata(proof, anchor, messageHash), InvalidProof());
-        relayedDomainMessages[message.sourceChainId][messageHash] = true;
+        $.relayedDomainMessages[message.sourceChainId][messageHash] = true;
 
         if (!toL1) {
             uint256 deliveryNonce = _sendEncryptedMessage(
@@ -330,7 +393,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             message.to,
             abi.encodeCall(IDomainMessageReceiver.onDomainMessage, (message.sourceChainId, message.from, message.data))
         );
-        if (!success) failedDomainMessages[message.sourceChainId][messageHash] = true;
+        if (!success) $.failedDomainMessages[message.sourceChainId][messageHash] = true;
         emit DomainMessageRelayed(
             message.sourceChainId, messageHash, message.from, message.to, message.sourceNonce, success
         );
@@ -339,8 +402,9 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     function retryDomainMessage(MessageLib.DomainMessage memory message) external {
         require(message.destinationChainId == block.chainid, RetryOnDestinationDomain());
         bytes32 messageHash = MessageLib.hashDomainMessage(message, block.chainid, address(this));
-        require(failedDomainMessages[message.sourceChainId][messageHash], NotFailedMessage());
-        delete failedDomainMessages[message.sourceChainId][messageHash];
+        DomainHubStorage storage $ = _getDomainHubStorage();
+        require($.failedDomainMessages[message.sourceChainId][messageHash], NotFailedMessage());
+        delete $.failedDomainMessages[message.sourceChainId][messageHash];
         bool success = LowLevelCall.callNoReturn(
             message.to,
             abi.encodeCall(IDomainMessageReceiver.onDomainMessage, (message.sourceChainId, message.from, message.data))
@@ -372,7 +436,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         uint256 minFee = minSequencingFee(rlpTx.length);
         require(msg.value >= minFee, SequencingFeeTooLow(minFee));
         _recordInput(queue, config, InputQueue.loadState(queue), InputQueue.TRANSACTION, msg.value, rlpTx);
-        accruedFees[domainChainId] += msg.value;
+        _getDomainHubStorage().accruedFees[domainChainId] += msg.value;
         emit DomainTransactionSequenced(domainChainId, rlpTx, msg.value);
     }
 
@@ -389,7 +453,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     function sendEncryptionPubKey(uint64 domainChainId, uint64 keyChainId) external payable {
-        bytes memory encryptionPubKey = _configs[keyChainId].encryptionPubKey;
+        bytes memory encryptionPubKey = _getDomainHubStorage().configs[keyChainId].encryptionPubKey;
         require(encryptionPubKey.length != 0, NoEncryptionPubKey(keyChainId));
         // The hub itself is the sender, which is how the spoke recognizes the hub's own messages.
         _sendL1Message(
@@ -429,7 +493,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             fee,
             abi.encodePacked(sourceChainId, from, to, uint64(nonce), data)
         );
-        accruedFees[domainChainId] += fee;
+        _getDomainHubStorage().accruedFees[domainChainId] += fee;
         bytes32 messageHash = MessageLib.hashMessage({
             sourceChainId: sourceChainId,
             destinationChainId: domainChainId,
@@ -453,7 +517,8 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     ) internal returns (uint256 nonce) {
         uint256 queue = InputQueue.base(domainChainId);
         uint256 config = _registeredConfig(domainChainId, queue);
-        require(_configs[domainChainId].encryptionPubKey.length != 0, NoEncryptionPubKey(domainChainId));
+        DomainHubStorage storage $ = _getDomainHubStorage();
+        require($.configs[domainChainId].encryptionPubKey.length != 0, NoEncryptionPubKey(domainChainId));
         {
             uint256 minFee = minDeliveryFee(ciphertext.length);
             require(fee >= minFee, DeliveryFeeTooLow(minFee));
@@ -468,7 +533,7 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
             fee,
             abi.encodePacked(sourceChainId, SafeCast.toUint64(sourceNonce), uint64(nonce), ciphertext)
         );
-        accruedFees[domainChainId] += fee;
+        $.accruedFees[domainChainId] += fee;
         emit EncryptedMessageRecorded(domainChainId, sourceChainId, sourceNonce, ciphertext, nonce, fee);
     }
 
@@ -509,10 +574,11 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
         MessageLib.AllowlistUpdate calldata update,
         bytes[] calldata signatures
     ) external payable {
-        DomainConfig storage config = _configs[domainChainId];
+        DomainHubStorage storage $ = _getDomainHubStorage();
+        DomainConfig storage config = $.configs[domainChainId];
         uint256 quorum = config.quorum;
         require(quorum != 0, DomainNotRegistered(domainChainId));
-        uint256 nonce = allowlistNonces[domainChainId]++;
+        uint256 nonce = $.allowlistNonces[domainChainId]++;
         require(update.nonce == nonce, AllowlistNonceMismatch(nonce));
         require(signatures.length >= quorum, QuorumNotReached(quorum));
 
@@ -629,11 +695,12 @@ contract DomainHub is IDomainHub, EIP712, OwnableUpgradeable, UUPSUpgradeable {
     // ---------------------------------------------------------------------
 
     function withdrawFees(uint64 domainChainId) external {
-        address recipient = _configs[domainChainId].feeRecipient;
+        DomainHubStorage storage $ = _getDomainHubStorage();
+        address recipient = $.configs[domainChainId].feeRecipient;
         // Registration rejects a zero fee recipient.
         require(recipient != address(0), DomainNotRegistered(domainChainId));
-        uint256 amount = accruedFees[domainChainId];
-        accruedFees[domainChainId] = 0;
+        uint256 amount = $.accruedFees[domainChainId];
+        $.accruedFees[domainChainId] = 0;
         bool success = LowLevelCall.callNoReturn(recipient, amount, "");
         require(success, FeeTransferFailed(recipient, amount));
         emit FeesWithdrawn(domainChainId, recipient, amount);
