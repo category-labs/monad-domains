@@ -250,10 +250,11 @@ contract DomainBridgeTest is DomainTestBase {
         spoke.setAccessPolicy(address(token), address(rules));
         vm.stopPrank();
         assertFalse(_canCall(spoke, policyOwner, address(token), query));
-        vm.startPrank(policyOwner);
+
+        vm.prank(policyOwner);
         rules.setReaderAllowed(address(token), IERC20.balanceOf.selector, reader, true);
+        vm.prank(policyOwner);
         spoke.setLogReader(address(token), reader, true);
-        vm.stopPrank();
         assertTrue(_canCall(spoke, reader, address(token), query));
         assertTrue(spoke.logReaders(address(token), reader));
         assertFalse(_canCall(spoke, policyOwner, address(token), query));

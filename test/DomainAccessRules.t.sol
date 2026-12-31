@@ -278,10 +278,8 @@ contract DomainAccessRulesTest is DomainTestBase {
             data = abi.encodePacked(data, abi.encode(bob));
         }
         data = abi.encodePacked(data, abi.encode(alice));
-        vm.prank(address(spoke));
-        assertTrue(spoke.canCall{gas: 50_000}(alice, token, data));
-        vm.prank(address(spoke));
-        assertFalse(spoke.canCall{gas: 50_000}(outsider, token, data));
+        assertTrue(_canCallWithGas(spoke, 50_000, alice, token, data));
+        assertFalse(_canCallWithGas(spoke, 50_000, outsider, token, data));
     }
 
     function test_readerGrantsPersistAcrossModeChanges() public {

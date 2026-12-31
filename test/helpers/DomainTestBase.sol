@@ -46,6 +46,21 @@ abstract contract DomainTestBase is Test {
         return spoke.canCall(caller, context, data);
     }
 
+    /// @dev Same as `_canCall`, bounded to `gasLimit` (e.g. the client's 50,000-gas stipend).
+    function _canCallWithGas(DomainSpoke spoke, uint256 gasLimit, address caller, address context, bytes memory data)
+        internal
+        returns (bool)
+    {
+        vm.prank(address(spoke));
+        return spoke.canCall{gas: gasLimit}(caller, context, data);
+    }
+
+    /// @dev Sends raw `query` calldata to `spoke` via `staticcall` with `msg.sender = address(spoke)`.
+    function _rawCanCall(DomainSpoke spoke, bytes memory query) internal returns (bool ok, bytes memory answer) {
+        vm.prank(address(spoke));
+        return address(spoke).staticcall(query);
+    }
+
     /// @dev A hub as it is deployed: a proxy in front of a new implementation, owned by `owner`.
     function _deployHub(address owner) internal returns (DomainHub) {
         bytes memory initialization = abi.encodeCall(DomainHub.initialize, (owner));

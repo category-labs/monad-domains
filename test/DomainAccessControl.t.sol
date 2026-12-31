@@ -65,8 +65,7 @@ contract DomainAccessControlTest is DomainTestBase {
     }
 
     function _assertAnswer(bytes memory query, bool expected) internal {
-        vm.prank(address(spoke));
-        (bool ok, bytes memory answer) = address(spoke).staticcall(query);
+        (bool ok, bytes memory answer) = _rawCanCall(spoke, query);
         assertTrue(ok);
         assertEq(answer, abi.encode(expected));
     }
@@ -302,8 +301,7 @@ contract DomainAccessControlTest is DomainTestBase {
         bytes memory data = _balance(bob);
         address expecting = address(new CalldataPolicy(abi.encodeCall(spoke.canCall, (alice, token, data))));
         _policy(token, expecting);
-        vm.prank(address(spoke));
-        assertTrue(IDomainAccessControl(spoke).canCall({caller: alice, context: token, data: data}));
+        assertTrue(_canCall(spoke, alice, token, data));
         assertFalse(_canCall(spoke, bob, token, data));
         assertFalse(_canCall(spoke, alice, token, _balance(alice)));
         assertFalse(_canCall(spoke, alice, token, abi.encodePacked(data, uint8(0))));
@@ -344,8 +342,7 @@ contract DomainAccessControlTest is DomainTestBase {
             abi.encodeWithSelector(selector, alice, token, 96, 1)
         ];
         for (uint256 i = 0; i < malformed.length; i++) {
-            vm.prank(address(spoke));
-            (bool ok,) = address(spoke).staticcall(malformed[i]);
+            (bool ok,) = _rawCanCall(spoke, malformed[i]);
             assertFalse(ok);
         }
     }
@@ -379,8 +376,7 @@ contract DomainAccessControlTest is DomainTestBase {
             BrokenPolicy broken = new BrokenPolicy(BrokenPolicy.Fault(i));
             _policy(token, address(broken));
             // Bounded like the client's stipend, so the gas-burning variant ends.
-            vm.prank(address(spoke));
-            assertFalse(spoke.canCall{gas: 50_000}(alice, token, _balance(alice)));
+            assertFalse(_canCallWithGas(spoke, 50_000, alice, token, _balance(alice)));
             assertEq(broken.writes(), 0);
         }
     }

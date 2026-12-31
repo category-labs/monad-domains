@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
+import {DomainTestBase} from "./helpers/DomainTestBase.sol";
 import {DomainSpoke} from "../src/DomainSpoke.sol";
 import {IDomainAccessControl, IDomainAccessPolicy} from "../src/interfaces/IDomainAccessControl.sol";
 import {ConstantPolicy, SelectivePolicy, SelfOnlyPolicy} from "./mocks/AccessPolicies.sol";
@@ -16,7 +16,7 @@ contract SelfRegisteringContract {
     }
 }
 
-contract DomainSelfRegistrationTest is Test {
+contract DomainSelfRegistrationTest is DomainTestBase {
     DomainSpoke internal spoke;
     address internal policy;
     address internal owner = makeAddr("owner");
@@ -46,15 +46,13 @@ contract DomainSelfRegistrationTest is Test {
         assertEq(spoke.policyOwners(predicted), owner);
         assertEq(spoke.accessPolicies(predicted), policy);
         assertEq(target.policyDuringConstruction(), policy);
-        vm.prank(address(spoke));
-        assertFalse(spoke.canCall(owner, predicted, hex""));
+        assertFalse(_canCall(spoke, owner, predicted, hex""));
         vm.prank(owner);
         spoke.setLogReader(predicted, stranger, true);
         assertTrue(spoke.logReaders(predicted, stranger));
         vm.prank(owner);
         spoke.setAccessPolicy(predicted, address(0));
-        vm.prank(address(spoke));
-        assertTrue(spoke.canCall(stranger, predicted, hex""));
+        assertTrue(_canCall(spoke, stranger, predicted, hex""));
     }
 
     function test_callerCannotRegisterAnUnrelatedContract() public {
@@ -116,8 +114,7 @@ contract DomainSelfRegistrationTest is Test {
         spoke.selfRegisterPolicy(owner, target);
         assertEq(spoke.policyOwners(target), owner);
         assertEq(spoke.accessPolicies(target), target);
-        vm.prank(address(spoke));
-        assertFalse(spoke.canCall(owner, target, hex""));
+        assertFalse(_canCall(spoke, owner, target, hex""));
     }
 
     function test_registrationAsksThePolicyWithTheCallerAsTargetAndSetter() public {
@@ -142,8 +139,7 @@ contract DomainSelfRegistrationTest is Test {
         assertEq(spoke.policyOwners(address(target)), owner);
         assertEq(spoke.accessPolicies(address(target)), address(0));
         assertEq(target.policyDuringConstruction(), address(0));
-        vm.prank(address(spoke));
-        assertTrue(spoke.canCall(owner, address(target), hex""));
+        assertTrue(_canCall(spoke, owner, address(target), hex""));
     }
 
     function test_deployContractPreservesMatchingConstructorRegistration() public {
@@ -151,8 +147,7 @@ contract DomainSelfRegistrationTest is Test {
         assertEq(spoke.policyOwners(deployed), owner);
         assertEq(spoke.accessPolicies(deployed), policy);
         assertEq(SelfRegisteringContract(deployed).policyDuringConstruction(), policy);
-        vm.prank(address(spoke));
-        assertFalse(spoke.canCall(owner, deployed, hex""));
+        assertFalse(_canCall(spoke, owner, deployed, hex""));
     }
 
     function test_deployContractRejectsConflictingConstructorOwnerAndRollsBack() public {
